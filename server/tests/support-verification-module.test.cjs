@@ -515,7 +515,7 @@ test('cancelling an active attempt records cancellation without marking it aband
   assert.equal(res.body.data.attempt.outcome, 'cancelled');
   assert.equal(queries.find(({ sql }) => sql.includes('UPDATE support_verification_call_attempts')).values[0], 'cancelled');
   const event = queries.find(({ sql }) => sql.includes('INSERT INTO support_ticket_events'));
-  assert.equal(event.values[1], 'Verification call outcome: cancelled');
+  assert.equal(event.values[1], `Verification call: Cancelled — ${req.body.note}`);
 });
 
 test('active attempt from another caller within 10 minutes returns 409 conflict', async () => {
