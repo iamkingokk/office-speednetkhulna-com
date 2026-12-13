@@ -3,12 +3,9 @@ const fs = require('fs');
 const dotenv = require('dotenv');
 
 /**
- * Robust environment loader that searches for .env files in the root and secrets/ directory.
- * Prioritizes: 
- * 1. secrets/.env.[mode]
- * 2. .env.[mode]
- * 3. secrets/.env
- * 4. .env
+ * Load environment files without allowing production to inherit local credentials.
+ * Production accepts only the authoritative secrets file or an injected platform file.
+ * Local mode retains the legacy root/secrets fallback order for development.
  */
 function loadEnv() {
     const envRoot = path.resolve(__dirname, '../..');
@@ -18,13 +15,18 @@ function loadEnv() {
     const appEnv = appEnvRaw === 'production' ? 'production' : 'local';
     const modeFile = appEnv === 'production' ? '.env.production' : '.env.local';
 
-    const candidates = [
-        path.join(secretsDir, modeFile),
-        path.join(envRoot, modeFile),
-        path.join(secretsDir, '.env'),
-        path.join(envRoot, '.env'),
-        '/var/tmp/.speednet_env'
-    ];
+    const candidates = appEnv === 'production'
+        ? [
+            path.join(secretsDir, modeFile),
+            '/var/tmp/.speednet_env'
+        ]
+        : [
+            path.join(secretsDir, modeFile),
+            path.join(envRoot, modeFile),
+            path.join(secretsDir, '.env'),
+            path.join(envRoot, '.env'),
+            '/var/tmp/.speednet_env'
+        ];
 
     let loaded = false;
     for (const candidate of candidates) {

@@ -170,7 +170,17 @@ const submitLeave = async (req, res) => {
 
       const maxHolidayYearly = (parseInt(year) === joinYear) ? Math.max(0, 12 - joinMonth) : 12;
       if ((usedHolYear + reqDays) > maxHolidayYearly) {
-        throw new Error(`Holiday yearly quota (${maxHolidayYearly} days) exceeded for year ${year}.`);
+        const quotaError = new Error(`Holiday yearly quota (${maxHolidayYearly} days) exceeded for year ${year}.`);
+        quotaError.code = 'HOLIDAY_QUOTA_EXCEEDED';
+        quotaError.details = {
+          code: 'HOLIDAY_QUOTA_EXCEEDED',
+          year: parseInt(year),
+          used: usedHolYear,
+          requested: reqDays,
+          limit: maxHolidayYearly,
+          remaining: Math.max(0, maxHolidayYearly - usedHolYear),
+        };
+        throw quotaError;
       }
     }
 
@@ -208,6 +218,7 @@ const submitLeave = async (req, res) => {
     res.status(knownValidation ? 400 : 500).json({
       success: false,
       message: knownValidation ? msg : "Leave request failed. Please try again.",
+      ...(error.details ? { details: error.details } : {}),
     });
   } finally {
     client.release();
@@ -237,6 +248,11 @@ const getLeaveFormData = async (req, res) => {
     const weeklyOff = userRes.rows[0]?.weekly_off || 'Friday';
     const joiningDate = userRes.rows[0]?.joining_date;
     const joinMonth = joiningDate ? new Date(joiningDate).getMonth() + 1 : 1;
+    const joinYear = joiningDate ? new Date(joiningDate).getFullYear() : currentYear;
+    const holidayLimits = {
+      [currentYear]: currentYear === joinYear ? Math.max(0, 12 - joinMonth) : 12,
+      [nextYear]: nextYear === joinYear ? Math.max(0, 12 - joinMonth) : 12,
+    };
     const leaveTypes = typeRes.rows;
 
     // 2. Calculate Quotas
@@ -273,6 +289,7 @@ const getLeaveFormData = async (req, res) => {
       quotaNextYear,
       entitlements,
       holidayCap,
+      holidayLimits,
       years: { current: currentYear, next: nextYear }
     });
 

@@ -1,9 +1,19 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import Swal from 'sweetalert2';
 import { getLeaveFormData, submitLeaveRequest } from '../services/leaveSubmissionService';
 import '../styles/AdminDashboard.css';
 import '../styles/ApplyLeave.css';
+
+const buildQuotaWarningHtml = (warning) => {
+  const requestedLabel = warning.requested === 1 ? 'day' : 'days';
+  return [
+    `<strong>${warning.year} Holiday quota:</strong> ${warning.used} used / ${warning.limit} allowed`,
+    `<strong>Requested:</strong> ${warning.requested} ${requestedLabel}`,
+    `<strong>Remaining:</strong> ${warning.remaining}`,
+    '<strong>Result:</strong> The full application is rejected because all leave lines are submitted together.',
+  ].join('<br>');
+};
 
 const ApplyLeave = () => {
   const navigate = useNavigate();
@@ -30,7 +40,7 @@ const ApplyLeave = () => {
     fetchData();
   }, []);
 
-  const calculateDays = (startStr, endStr) => {
+  const calculateDays = useCallback((startStr, endStr) => {
     if (!startStr || !endStr || !data) return { days: 0, hasOffDay: false };
 
     const start = new Date(startStr);
@@ -54,7 +64,7 @@ const ApplyLeave = () => {
     }
 
     return { days, hasOffDay };
-  };
+  }, [data]);
 
   const handleItemChange = (id, field, value) => {
     setItems((prev) =>
@@ -98,6 +108,17 @@ const ApplyLeave = () => {
       }
     }
 
+    if (holidayQuotaWarnings.length > 0) {
+      await Swal.fire({
+        icon: 'warning',
+        title: 'Holiday quota exceeded',
+        html: holidayQuotaWarnings.map(buildQuotaWarningHtml).join('<hr>'),
+        confirmButtonText: 'OK',
+        confirmButtonColor: '#b42318',
+      });
+      return;
+    }
+
     setSubmitting(true);
     try {
       await submitLeaveRequest({ reason, items });
@@ -109,7 +130,17 @@ const ApplyLeave = () => {
       });
       navigate('/my-leaves');
     } catch (error) {
-      Swal.fire('Error', error.message, 'error');
+      if (error.details?.code === 'HOLIDAY_QUOTA_EXCEEDED') {
+        await Swal.fire({
+          icon: 'warning',
+          title: 'Holiday quota exceeded',
+          html: buildQuotaWarningHtml(error.details),
+          confirmButtonText: 'OK',
+          confirmButtonColor: '#b42318',
+        });
+      } else {
+        Swal.fire('Error', error.message, 'error');
+      }
     } finally {
       setSubmitting(false);
     }
@@ -120,16 +151,59 @@ const ApplyLeave = () => {
     return [
       {
         title: `Current year (${data.years.current})`,
+        year: data.years.current,
         quota: data.quotaThisYear,
         entitlements: data.entitlements[data.years.current] || {}
       },
       {
         title: `Next year (${data.years.next})`,
+        year: data.years.next,
         quota: data.quotaNextYear,
         entitlements: data.entitlements[data.years.next] || {}
       }
     ];
   }, [data]);
+
+  const holidayQuotaWarnings = useMemo(() => {
+    if (!data) return [];
+
+    const requestedByYear = {};
+    items.forEach((item) => {
+      if (item.leave_type_id !== '1' || !item.start_date || !item.end_date) return;
+      const year = new Date(item.start_date).getFullYear();
+      const { days } = calculateDays(item.start_date, item.end_date);
+      if (year && days > 0) {
+        requestedByYear[year] = (requestedByYear[year] || 0) + days;
+      }
+    });
+
+    const halfDayCount = items.filter((item) => item.leave_type_id === '3').length;
+
+    return Object.entries(requestedByYear)
+      .map(([yearValue, requested]) => {
+        const year = Number(yearValue);
+        const limit = Number(data.holidayLimits?.[year]);
+        const quota = year === data.years.current
+          ? data.quotaThisYear
+          : (year === data.years.next ? data.quotaNextYear : null);
+        const used = Number(quota?.Holiday || 0);
+
+        if (!Number.isFinite(limit) || !quota) return null;
+
+        const remaining = Math.max(0, limit - used);
+        if (requested <= remaining) return null;
+
+        return {
+          year,
+          used,
+          requested,
+          limit,
+          remaining,
+          halfDayCount,
+        };
+      })
+      .filter(Boolean);
+  }, [calculateDays, data, items]);
 
   const quotaTypes = [
     { key: 'Holiday', label: 'General Leave', color: '#155eef', defaultLimit: 12 },
@@ -290,6 +364,22 @@ const ApplyLeave = () => {
                   );
                 })}
 
+                {holidayQuotaWarnings.map((warning) => (
+                  <div key={warning.year} className="al-quota-warning" role="alert">
+                    <i className="fas fa-triangle-exclamation" aria-hidden="true"></i>
+                    <div>
+                      <strong>Holiday quota exceeded for {warning.year}</strong>
+                      <span>
+                        Used {warning.used} of {warning.limit} days; requested {warning.requested};
+                        remaining {warning.remaining}.
+                        {warning.halfDayCount > 0
+                          ? ` Your ${warning.halfDayCount} Half Day line(s) will also remain unsaved because the full application is submitted together.`
+                          : ''}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+
                 <button type="button" onClick={addItem} className="al-add-line">
                   <i className="fas fa-plus-circle"></i>
                   Add Another Line
@@ -322,7 +412,9 @@ const ApplyLeave = () => {
                   {quotaTypes.map((type) => {
                     const used = section.quota[type.key] || 0;
                     const entitled = section.entitlements[type.key];
-                    const limit = entitled !== undefined ? entitled : type.defaultLimit;
+                    const limit = type.key === 'Holiday'
+                      ? (data.holidayLimits?.[section.year] ?? type.defaultLimit)
+                      : (entitled !== undefined ? entitled : type.defaultLimit);
                     const remaining = typeof limit === 'number' ? Math.max(limit - used, 0) : null;
 
                     return (

@@ -28,6 +28,7 @@ const KNOWN_PERMISSION_KEYS = new Set([
   // system
   'p_manage_permissions', 'p_manage_menus', 'p_reports', 'p_notices', 'p_calendar',
   'p_phone_directory', 'p_system_logs',
+  'p_payroll_manage', 'p_payroll_view',
   // procurement / work_tracker / asset
   'p_manage_procurement', 'p_office_work_tracker', 'p_work_tracker_admin', 'p_asset_management',
   // legacy / dot-notation keys accepted by ManagePermissions guards

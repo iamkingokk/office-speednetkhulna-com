@@ -15,7 +15,9 @@ export const submitLeaveRequest = async (data) => {
   } catch (error) {
     // Extract error message from backend response
     const message = error.response?.data?.message || 'Failed to submit leave application.';
-    throw new Error(message);
+    const submissionError = new Error(message);
+    submissionError.details = error.response?.data?.details || null;
+    throw submissionError;
   }
 };
 

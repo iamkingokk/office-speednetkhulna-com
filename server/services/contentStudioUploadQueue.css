@@ -1,0 +1,30 @@
+﻿.studio-upload-queue {
+  position: fixed;
+  inset: auto 1rem 1rem auto;
+  z-index: 10000;
+  margin: 0;
+  width: min(24rem, calc(100vw - 2rem));
+  max-height: min(45vh, 30rem);
+  overflow: auto;
+  padding: .85rem 1rem;
+  border: 1px solid #a79673;
+  border-radius: .65rem;
+  background: #fff8e7;
+  color: #24362b;
+  box-shadow: 0 .3rem 1.4rem #0003;
+  font: 14px system-ui, sans-serif;
+}
+.studio-upload-job {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .35rem .65rem;
+  padding: .6rem 0;
+  border-bottom: 1px solid #a7967355;
+}
+.studio-upload-job > div {
+  flex: 1 1 100%;
+  overflow-wrap: anywhere;
+}
+.studio-upload-job > progress { width: 100%; accent-color: #236642; }
+.studio-upload-job > button { cursor: pointer; }

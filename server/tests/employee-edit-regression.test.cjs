@@ -51,6 +51,16 @@ test('profile edits preserve canonical role, role ID, legacy action flag and des
   }
 });
 
+test('night-shift form-data strings parse false and true correctly', async () => {
+  const nightOff = await runUpdate({ is_night_shift: 'false' });
+  assert.equal(nightOff.res.code, 200);
+  assert.equal(nightOff.update.values[29], false);
+
+  const nightOn = await runUpdate({ is_night_shift: 'true' });
+  assert.equal(nightOn.res.code, 200);
+  assert.equal(nightOn.update.values[29], true);
+});
+
 test('explicit role changes invalidate sessions; self and HR profile edits preserve assignment', async () => {
   const changed = await runUpdate({ role: 'HR' });
   assert.equal(changed.res.code, 200);

@@ -39,6 +39,7 @@ const getVerificationQuestionKeys = (ticket = {}) => {
     return ['problem_resolved', 'representative_satisfied'];
   }
   if (categoryId === 915 || category.includes('shifting')) return ['work_received', 'payment_made'];
+  if (categoryId === 903 || category.includes('line_open')) return ['disconnect_reason'];
   if (categoryId === 904 || category.includes('new_connection')) {
     return ['speed_received', 'services_understood', 'payment_made', 'team_satisfied'];
   }

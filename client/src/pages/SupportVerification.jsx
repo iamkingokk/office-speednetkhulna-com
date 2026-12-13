@@ -1487,7 +1487,7 @@ const SupportVerification = () => {
                 <h2>{activeTab === 'follow_up' ? 'Call follow-up' : 'Call Queue'}</h2>
                 <p>{activeTab === 'follow_up'
                   ? 'Previously attempted tickets stay here until verification is completed.'
-                  : 'Tickets with no previous call attempt are listed oldest first.'}</p>
+                  : 'Tickets without a saved call outcome are listed oldest first.'}</p>
                 {!canCall && <p className="sv-filter-warning">Read-only access: your account cannot start or finish calls.</p>}
               </div>
               <button
@@ -1712,6 +1712,8 @@ const SupportVerification = () => {
                           const isRowStarting = isStarting && String(startingTicketId) === String(ticketId);
                           const isRowFinishing = isFinishing && String(finishingTicketId) === String(ticketId);
                           const latestAttemptId = getLatestAttemptId(row);
+                          const recordedCount = getAttemptCount(row);
+                          const activityCount = Number(row.attempt_activity_count ?? recordedCount);
                           const complaintNumber = getComplaintNumber(row);
                           const phoneNumber = getCustomerPhone(row);
                           const copyNumber = complaintNumber || phoneNumber;
@@ -1772,6 +1774,16 @@ const SupportVerification = () => {
                                   {canCall && getCustomerPhone(row) && (
                                     <span><i className="fa-solid fa-phone" aria-hidden="true" /> {getCustomerPhone(row)}</span>
                                   )}
+                                  {row?.recent_customer_verification?.ticket_id && (
+                                    <span
+                                      className="sv-state-pill"
+                                      style={{ background: '#fef3c7', color: '#92400e', fontSize: '11px', marginTop: '4px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                                      title={`Verified on ${formatDate(row.recent_customer_verification.verified_at)} by ${row.recent_customer_verification.verified_by_name || 'Agent'}`}
+                                    >
+                                      <i className="fa-solid fa-circle-info" aria-hidden="true" />
+                                      Last verified: TKT-{row.recent_customer_verification.ticket_id} ({formatDate(row.recent_customer_verification.verified_at)})
+                                    </span>
+                                  )}
                                 </div>
                               </td>
                               <td data-label="Office">{getOfficeLabel(row)}</td>
@@ -1793,7 +1805,11 @@ const SupportVerification = () => {
                                   <i className={`fa-solid ${state === 'completed' ? 'fa-circle-check' : state === 'in_progress' ? 'fa-phone-volume' : 'fa-clock'}`} aria-hidden="true" />
                                   {getStateLabel(state)}
                                 </span>
-                                <small className="sv-attempt-count">{formatCount(getAttemptCount(row))} attempt{getAttemptCount(row) === 1 ? '' : 's'}</small>
+                                <small className="sv-attempt-count">
+                                  {activityCount > recordedCount
+                                    ? `${formatCount(activityCount)} attempt${activityCount === 1 ? '' : 's'} started · ${formatCount(recordedCount)} with saved outcomes`
+                                    : `${formatCount(recordedCount)} attempt${recordedCount === 1 ? '' : 's'}`}
+                                </small>
                               </td>
                               <td className="sv-action-cell" data-label="Call action">
                                 {!canCall ? (
@@ -1814,6 +1830,9 @@ const SupportVerification = () => {
                                         type="button"
                                         className="sv-button sv-button--log"
                                         onClick={() => {
+                                          if (isOpen && !window.confirm('আপনি এখনো কল আউটকাম সেভ করেননি। এখন ফর্ম বন্ধ করলে এই কলটি অ্যাটম্পট হিসেবে গণনা হবে না। নিশ্চিতভাবে বন্ধ করবেন?')) {
+                                            return;
+                                          }
                                           setOutcomeTicketId(isOpen ? null : ticketId);
                                           setOutcomeDraft({ outcome: OUTCOME_OPTIONS[0].value, note: '' });
                                           setQueueActionMessage(null);
@@ -1875,7 +1894,17 @@ const SupportVerification = () => {
                                             <i className={`fa-solid ${isRowFinishing ? 'fa-spinner fa-spin' : 'fa-check'}`} aria-hidden="true" />
                                             {isRowFinishing ? 'Saving…' : 'Save outcome'}
                                           </button>
-                                          <button type="button" className="sv-button sv-button--quiet" onClick={() => setOutcomeTicketId(null)} disabled={isRowFinishing}>
+                                          <button
+                                            type="button"
+                                            className="sv-button sv-button--quiet"
+                                            onClick={() => {
+                                              if (!window.confirm('আপনি এখনো কল আউটকাম সেভ করেননি। এখন ফর্ম বন্ধ করলে এই কলটি অ্যাটম্পট হিসেবে গণনা হবে না। নিশ্চিতভাবে বন্ধ করবেন?')) {
+                                                return;
+                                              }
+                                              setOutcomeTicketId(null);
+                                            }}
+                                            disabled={isRowFinishing}
+                                          >
                                             Cancel
                                           </button>
                                         </div>

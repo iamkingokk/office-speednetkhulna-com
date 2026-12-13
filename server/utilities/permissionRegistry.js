@@ -39,6 +39,8 @@ const ALL_MENU_PERMISSIONS = [
   "p_support_router_manage",
   "p_route_visit",
   "p_route_visit_verify",
+  "p_payroll_manage",
+  "p_payroll_view",
 ];
 
 const LEGACY_TO_CANONICAL = {
@@ -93,6 +95,10 @@ const LEGACY_TO_CANONICAL = {
   p_support_router_manage: "support.router.manage",
   p_route_visit: "route_visit.manage",
   p_route_visit_verify: "route_visit.verify",
+  p_payroll_manage: "payroll.manage",
+  p_payroll_view: "payroll.view",
+  p_content_studio_manage: "content_studio.manage",
+  p_call_recordings_manage: "call_recordings.manage",
 };
 
 const CANONICAL_TO_LEGACY = Object.entries(LEGACY_TO_CANONICAL).reduce(
@@ -108,6 +114,14 @@ const MASTER_ADMIN_EMPLOYEE_IDS = new Set(["SN-01"]);
 
 const isTruthyPermission = (value) =>
   value === true || value === 1 || value === "1";
+
+const canManageContentStudio = (user) =>
+  user?.is_super_admin === true ||
+  isTruthyPermission(user?.permissions?.["content_studio.manage"]);
+
+const canManageCallRecordings = (user) =>
+  isSuperAdmin(user) ||
+  isTruthyPermission(user?.permissions?.["call_recordings.manage"]);
 
 const normalizeRole = (role) =>
   String(role || "")
@@ -264,6 +278,8 @@ module.exports = {
   MASTER_ADMIN_EMPLOYEE_IDS,
   ALL_MENU_PERMISSIONS,
   isTruthyPermission,
+  canManageContentStudio,
+  canManageCallRecordings,
   isMasterAdminUser,
   isSuperAdmin,
   getDefaultRolePermissions,

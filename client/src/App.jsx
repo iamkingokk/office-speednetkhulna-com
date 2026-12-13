@@ -34,6 +34,7 @@ const AdminDashboard = lazyWithRetry(() => import("./components/AdminDashboard")
 const Employees = lazyWithRetry(() => import("./pages/Employees"));
 const AttendanceDashboard = lazyWithRetry(() => import("./pages/AttendanceDashboard"));
 const MonthlyAttendanceSheet = lazyWithRetry(() => import("./pages/MonthlyAttendanceSheet"));
+const Payroll = lazyWithRetry(() => import("./pages/Payroll"));
 const DoorAccessLogs = lazyWithRetry(() => import("./pages/DoorAccessLogs"));
 const MyLeaves = lazyWithRetry(() => import("./pages/MyLeaves"));
 const MyAttendance = lazyWithRetry(() => import("./pages/MyAttendance"));
@@ -44,6 +45,7 @@ const ManagePermissions = lazyWithRetry(() => import("./pages/ManagePermissions"
 const NoticeManagement = lazyWithRetry(() => import("./pages/NoticeManagement"));
 const Profile = lazyWithRetry(() => import("./pages/Profile"));
 const PhoneDirectory = lazyWithRetry(() => import("./pages/PhoneDirectory"));
+const CallRecordings = lazyWithRetry(() => import("./pages/CallRecordings"));
 const LeaveReport = lazyWithRetry(() => import("./pages/LeaveReport"));
 const UserDashboard = lazyWithRetry(() => import("./pages/UserDashboard"));
 const ApprovalLetter = lazyWithRetry(() => import("./pages/ApprovalLetter"));
@@ -128,6 +130,7 @@ const routeComponentByKey = {
   Employees,
   AttendanceDashboard,
   MonthlyAttendanceSheet,
+  Payroll,
   DoorAccessLogs,
   EditEmployee,
   MyLeaves,
@@ -139,6 +142,7 @@ const routeComponentByKey = {
   NoticeManagement,
   Profile,
   PhoneDirectory,
+  CallRecordings,
   LeaveReport,
   UserDashboard,
   ApprovalLetter,
@@ -217,6 +221,9 @@ function App() {
     }
     if (isSuperAdminUser(u)) return true;
     const p = u.permissions || {};
+    if (r.permission === "call_recordings.manage") {
+      return p[r.permission] === true || p[r.permission] === 1 || p[r.permission] === "1";
+    }
     return Boolean(
       u.all_access || p.all_access || p[r.permission] || (r.legacy && p[r.legacy]),
     );

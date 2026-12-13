@@ -36,6 +36,9 @@ const permissionGroups = {
     "p_entitlements",
     "p_apply_leave",
   ],
+  payroll: ["p_payroll_manage", "p_payroll_view"],
+  content_studio: ["p_content_studio_manage"],
+  call_recordings: ["p_call_recordings_manage"],
   reseller_management: [
     "p_reseller_list",
     "p_reseller_profile",
@@ -74,6 +77,9 @@ const permissionGroups = {
 const GROUP_ICONS = {
   user_management: "fa-users-cog",
   leave_management: "fa-calendar-check",
+  payroll: "fa-money-check-dollar",
+  content_studio: "fa-photo-film",
+  call_recordings: "fa-headphones",
   system: "fa-cog",
   reseller_management: "fa-network-wired",
   support: "fa-headset",
@@ -89,6 +95,9 @@ const GROUP_ICONS = {
 const groupTitle = (g) => {
   if (g === "user_management") return t("managePermissions.userManagement");
   if (g === "leave_management") return t("managePermissions.leaveManagement");
+  if (g === "payroll") return t("managePermissions.payroll");
+  if (g === "content_studio") return "Content Studio";
+  if (g === "call_recordings") return "Call Recordings";
   if (g === "system") return t("managePermissions.system");
   if (g === "reseller_management")
     return t("managePermissions.resellerManagement");

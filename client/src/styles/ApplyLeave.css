@@ -187,6 +187,29 @@
   justify-content: center;
   gap: 0.4rem;
 }
+.al-quota-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+  margin-top: 0.75rem;
+  border: 1px solid #fda29b;
+  border-radius: 12px;
+  background: #fffbfa;
+  color: #912018;
+  padding: 0.75rem;
+}
+.al-quota-warning > i {
+  margin-top: 0.1rem;
+}
+.al-quota-warning strong,
+.al-quota-warning span {
+  display: block;
+}
+.al-quota-warning span {
+  margin-top: 0.25rem;
+  font-size: 0.84rem;
+  line-height: 1.45;
+}
 
 .al-add-line {
   background: #eef4ff;

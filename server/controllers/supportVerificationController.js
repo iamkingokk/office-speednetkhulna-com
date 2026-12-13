@@ -374,7 +374,7 @@ const buildAnalyticsExportQuery = (req, filters) => {
   };
 };
 
-const buildBaseCte = (req, params) => {
+const buildBaseCte = (req, params, queueMode) => {
   const where = [`t.status IN ('closed', 'resolved')`];
   const scope = req.supportOfficeScope || resolveSupportOffice(req.user);
   if (!scope) throw new Error('Support office scope is not available.');
@@ -471,6 +471,12 @@ const buildBaseCte = (req, params) => {
       latest.started_at AS latest_started_at,
       latest.ended_at AS latest_ended_at,
       COALESCE(attempt_totals.attempt_count, 0)::int AS attempt_count,
+      ${queueMode ? 'COALESCE(attempt_totals.activity_count, 0)::int AS attempt_activity_count,' : ''}
+      ${queueMode ? `CASE WHEN recent_cust_verif.ticket_id IS NULL THEN NULL ELSE jsonb_build_object(
+        'ticket_id', recent_cust_verif.ticket_id,
+        'verified_at', recent_cust_verif.verified_at,
+        'verified_by_name', recent_cust_verif.verified_by_name
+      ) END AS recent_customer_verification,` : ''}
       COALESCE(revision_totals.correction_count, 0)::int AS correction_count
     FROM support_tickets t
     LEFT JOIN support_categories cat ON cat.id = t.category_id
@@ -482,7 +488,7 @@ const buildBaseCte = (req, params) => {
       FROM support_verification_call_attempts a
       LEFT JOIN users u ON u.id = a.caller_id
       WHERE a.ticket_id = t.id
-        AND a.outcome IN ${RECORDED_CALL_OUTCOMES_SQL}
+        ${queueMode ? '' : `AND a.outcome IN ${RECORDED_CALL_OUTCOMES_SQL}`}
       ORDER BY a.started_at DESC, a.id DESC
       LIMIT 1
     ) latest ON TRUE
@@ -491,6 +497,7 @@ const buildBaseCte = (req, params) => {
         COUNT(*) FILTER (
           WHERE a.outcome IN ${RECORDED_CALL_OUTCOMES_SQL}
         )::int AS attempt_count
+        ${queueMode ? ', COUNT(*)::int AS activity_count' : ''}
       FROM support_verification_call_attempts a
       WHERE a.ticket_id = t.id
     ) attempt_totals ON TRUE
@@ -499,6 +506,18 @@ const buildBaseCte = (req, params) => {
       FROM support_verification_revisions r
       WHERE r.ticket_id = t.id
     ) revision_totals ON TRUE
+    ${queueMode ? `LEFT JOIN LATERAL (
+      SELECT v2.ticket_id, v2.created_at AS verified_at, vu2.full_name AS verified_by_name
+      FROM support_verifications v2
+      JOIN support_tickets t2 ON t2.id = v2.ticket_id
+      LEFT JOIN users vu2 ON vu2.id = v2.verified_by
+      WHERE t.customer_id IS NOT NULL
+        AND t2.customer_id = t.customer_id
+        AND v2.ticket_id <> t.id
+        AND v2.is_verified = TRUE
+      ORDER BY v2.created_at DESC
+      LIMIT 1
+    ) recent_cust_verif ON TRUE` : ''}
     WHERE ${where.join(' AND ')}
   ),
   classified AS (
@@ -579,9 +598,9 @@ const appendFilters = (req, params, filters, mode) => {
 
 const buildReportQuery = (req, mode, filters) => {
   const params = [];
-  const baseCte = buildBaseCte(req, params);
-  const filterSql = appendFilters(req, params, filters, mode);
   const queueMode = mode === 'queue';
+  const baseCte = buildBaseCte(req, params, queueMode);
+  const filterSql = appendFilters(req, params, filters, mode);
   const categoryStatsSql = queueMode
     ? appendFilters(req, params, { ...filters, category: '' }, mode)
     : filterSql;
@@ -1013,10 +1032,12 @@ const finishVerificationCallAttempt = async (req, res) => {
        RETURNING id, ticket_id, caller_id, source, outcome, note, started_at, ended_at`,
       [outcome, note, attemptId, ticketId]
     );
+    const outcomeLabel = String(outcome || '').replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+    const attemptMsg = `Verification call: ${outcomeLabel}` + (note ? ` — ${String(note).trim().substring(0, 120)}` : '');
     await client.query(
       `INSERT INTO support_ticket_events (ticket_id, event_type, message, metadata, created_by)
        VALUES ($1, 'verification_call_attempt', $2, $3::jsonb, $4)`,
-      [ticketId, `Verification call outcome: ${outcome}`, JSON.stringify({ attempt_id: attemptId, outcome, note }), callerId]
+      [ticketId, attemptMsg, JSON.stringify({ attempt_id: attemptId, outcome, note }), callerId]
     );
     await client.query('COMMIT');
     return success(res, { attempt: updated.rows[0] });

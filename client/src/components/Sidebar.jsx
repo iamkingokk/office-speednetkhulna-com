@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { getSidebarMenus } from '../services/sidebarService';
@@ -7,6 +7,27 @@ import ImageWithFallback from './ImageWithFallback';
 import BrandLogo from './BrandLogo';
 import { t } from '../i18n';
 import '../styles/Sidebar.css';
+
+const MAX_PINNED_MODULES = 6;
+const MAX_RECENT_MODULES = 5;
+const CONTENT_STUDIO_MENU_ITEM = {
+  id: 'content-studio',
+  link: '/content-studio',
+  menu_name: 'Content Studio',
+  icon: 'fa-photo-film',
+  reloadDocument: true,
+};
+
+const readStoredModuleLinks = (storageKey) => {
+  try {
+    const stored = JSON.parse(localStorage.getItem(storageKey) || '[]');
+    return Array.isArray(stored)
+      ? stored.filter((link) => typeof link === 'string' && link.trim())
+      : [];
+  } catch {
+    return [];
+  }
+};
 
 const resolveUploadUrl = (pic) => {
   if (!pic || pic === 'default.png') return null;
@@ -38,6 +59,7 @@ const Sidebar = () => {
   const mismatchRetriedRef = useRef(false);
   const pendingCountRef = useRef(0);
   const toastTimerRef = useRef(null);
+  const searchInputRef = useRef(null);
   const location = useLocation();
 
   const user = useMemo(() => {
@@ -72,6 +94,12 @@ const Sidebar = () => {
     return r === 'super admin' || r === 'superadmin' || hasPerm('audit.system_logs.view');
   })();
   const userKey = `${user?.id ?? 'default'}:${(user?.role || 'staff').toLowerCase()}`;
+  const [pinnedLinks, setPinnedLinks] = useState(() =>
+    readStoredModuleLinks(`sidebarPinnedModules:${userKey}`)
+  );
+  const [recentLinks, setRecentLinks] = useState(() =>
+    readStoredModuleLinks(`sidebarRecentModules:${userKey}`)
+  );
 
   const { data: sidebarData, refetch } = useQuery({
     queryKey: ['sidebarMenus', userKey],
@@ -140,6 +168,20 @@ const Sidebar = () => {
   useEffect(() => {
     localStorage.setItem('sidebarCollapsedCategories', JSON.stringify(collapsedCategories));
   }, [collapsedCategories]);
+
+  useEffect(() => {
+    localStorage.setItem(
+      `sidebarPinnedModules:${userKey}`,
+      JSON.stringify(pinnedLinks)
+    );
+  }, [pinnedLinks, userKey]);
+
+  useEffect(() => {
+    localStorage.setItem(
+      `sidebarRecentModules:${userKey}`,
+      JSON.stringify(recentLinks)
+    );
+  }, [recentLinks, userKey]);
 
   useEffect(() => {
     if (isRoleMismatch && !mismatchRetriedRef.current) {
@@ -217,6 +259,32 @@ const Sidebar = () => {
     if (cleanPath === '/dashboard' || cleanPath === '/index' || cleanPath === '/') return '/dashboard';
 
     return cleanPath;
+  }, []);
+
+  const togglePinned = useCallback((link) => {
+    const linkKey = getCleanLink(link);
+    if (!linkKey || linkKey === '#!') return;
+
+    setPinnedLinks((previous) => {
+      if (previous.includes(linkKey)) {
+        return previous.filter((item) => item !== linkKey);
+      }
+      return [linkKey, ...previous].slice(0, MAX_PINNED_MODULES);
+    });
+  }, [getCleanLink]);
+
+  const trackRecent = useCallback((item) => {
+    const linkKey = getCleanLink(item?.link);
+    if (!linkKey || linkKey === '#!') return;
+
+    setRecentLinks((previous) =>
+      [linkKey, ...previous.filter((link) => link !== linkKey)]
+        .slice(0, MAX_RECENT_MODULES)
+    );
+  }, [getCleanLink]);
+
+  const clearRecent = useCallback(() => {
+    setRecentLinks([]);
   }, []);
 
   const dedupeMenus = useCallback((menus = []) => {
@@ -312,7 +380,7 @@ const Sidebar = () => {
         hasPerm('reseller.status_noc.view') ||
         hasPerm('p_noc_view'));
     if (isSupportStaff) {
-      const PIN_LINKS = new Set(['/support', '/reseller-status-noc']);
+      const PIN_LINKS = new Set(['/support', '/support/verification', '/call-recordings', '/reseller-status-noc']);
       const pinned = [];
       const rest = {};
       Object.entries(normalized).forEach(([cat, menus]) => {
@@ -324,7 +392,13 @@ const Sidebar = () => {
         if (keep.length) rest[cat] = keep;
       });
       if (pinned.length) {
-        const rank = (m) => (getCleanLink(m.link || '').toLowerCase() === '/support' ? 0 : 1);
+        const rank = (m) => {
+          const link = getCleanLink(m.link || '').toLowerCase();
+          if (link === '/support') return 0;
+          if (link === '/support/verification') return 1;
+          if (link === '/call-recordings') return 2;
+          return 3;
+        };
         pinned.sort((a, b) => rank(a) - rank(b));
         if (hasPerm('support.ticket.view') || hasPerm('p_support_view')) {
           pinned.unshift({
@@ -341,6 +415,43 @@ const Sidebar = () => {
 
     return normalized;
   }, [dedupeMenus, getCleanLink, hasPerm, isPowerRole, rawMenuData]);
+
+  const canShowContentStudio = !isRoleMismatch && sidebarData?.contentStudioEnabled === true &&
+    import.meta.env.VITE_CONTENT_STUDIO_ENABLED === 'true';
+
+  const menuItemIndex = useMemo(() => {
+    const index = new Map();
+    const visit = (item) => {
+      if (!item) return;
+      const linkKey = getCleanLink(item.link || '');
+      if (linkKey && linkKey !== '#!') {
+        index.set(linkKey, item);
+      }
+      (Array.isArray(item.children) ? item.children : []).forEach(visit);
+    };
+
+    Object.values(menuData || {}).forEach((menus) => {
+      (Array.isArray(menus) ? menus : []).forEach(visit);
+    });
+    if (canShowContentStudio) visit(CONTENT_STUDIO_MENU_ITEM);
+    return index;
+  }, [canShowContentStudio, getCleanLink, menuData]);
+
+  const pinnedItems = useMemo(() =>
+    pinnedLinks
+      .map((link) => menuItemIndex.get(link))
+      .filter((item) => item && !item.children?.length),
+  [menuItemIndex, pinnedLinks]);
+
+  const recentItems = useMemo(() =>
+    recentLinks
+      .map((link) => menuItemIndex.get(link))
+      .filter((item) =>
+        item &&
+        !item.children?.length &&
+        !pinnedLinks.includes(getCleanLink(item.link))
+      ),
+  [getCleanLink, menuItemIndex, pinnedLinks, recentLinks]);
 
   // Pre-calculate all known menu links for precise isActive matching
   const allKnownLinks = useMemo(() => {
@@ -484,6 +595,19 @@ const Sidebar = () => {
     return () => window.removeEventListener('keydown', handleEscape);
   }, []);
 
+  useEffect(() => {
+    const handleSearchShortcut = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setIsOpen(true);
+        searchInputRef.current?.focus();
+      }
+    };
+
+    window.addEventListener('keydown', handleSearchShortcut);
+    return () => window.removeEventListener('keydown', handleSearchShortcut);
+  }, []);
+
   const renderSideLink = (item, isSub = false) => {
     const hasChildren = item.children && item.children.length > 0;
     const isChildActive = hasChildren && item.children.some((child) => isActive(child.link));
@@ -491,7 +615,7 @@ const Sidebar = () => {
 
     if (hasChildren) {
       return (
-        <React.Fragment key={item.id}>
+        <div key={item.id} className="side-item side-item-with-children">
           <a
             href="#!"
             className={`side-link d-flex justify-content-between align-items-center ${isChildActive ? 'active' : ''}`}
@@ -509,38 +633,48 @@ const Sidebar = () => {
             <div className="sub-collapse-inner">
               <div className="sub-menu-container">
                 {item.children.map((child) => (
-                  <Link
-                    key={child.id}
-                    to={getCleanLink(child.link)}
-                    className={`side-link sub-link ${isActive(child.link) ? 'active' : ''}`}
-                    onClick={() => setIsOpen(false)}
-                  >
-                    <i className={`fa-solid ${child.icon || 'fa-circle'}`} style={{ fontSize: '10px' }}></i>
-                    {child.menu_name}
-                  </Link>
+                  renderSideLink(child, true)
                 ))}
               </div>
             </div>
           </div>
-        </React.Fragment>
+        </div>
       );
     }
 
+    const linkKey = getCleanLink(item.link);
+    const isPinned = pinnedLinks.includes(linkKey);
+
     return (
-      <Link
-        key={item.id}
-        to={getCleanLink(item.link)}
-        className={`side-link ${isActive(item.link) ? 'active' : ''} ${isSub ? 'sub-link' : ''}`}
-        aria-label={item.menu_name}
-        aria-current={isActive(item.link) ? 'page' : undefined}
-        onClick={() => setIsOpen(false)}
-      >
-        <i className={`fa-solid ${item.icon || 'fa-circle'}`} aria-hidden="true"></i>
-        <span>{item.menu_name}</span>
-        {getCleanLink(item.link) === '/requests-admin' && notificationCount > 0 && (
-          <span className="menu-notification-pill">{notificationCount}</span>
-        )}
-      </Link>
+      <div key={item.id} className={`side-item ${isPinned ? 'is-pinned' : ''}`}>
+        <Link
+          to={linkKey}
+          reloadDocument={item.reloadDocument}
+          className={`side-link ${isActive(item.link) ? 'active' : ''} ${isSub ? 'sub-link' : ''}`}
+          aria-label={item.menu_name}
+          aria-current={isActive(item.link) ? 'page' : undefined}
+          onClick={() => {
+            trackRecent(item);
+            setIsOpen(false);
+          }}
+        >
+          <i className={`fa-solid ${item.icon || 'fa-circle'}`} aria-hidden="true"></i>
+          <span>{item.menu_name}</span>
+          {linkKey === '/requests-admin' && notificationCount > 0 && (
+            <span className="menu-notification-pill">{notificationCount}</span>
+          )}
+        </Link>
+        <button
+          type="button"
+          className="pin-toggle"
+          onClick={() => togglePinned(item.link)}
+          aria-label={isPinned ? t('sidebar.unpin') : t('sidebar.pin')}
+          aria-pressed={isPinned}
+          title={isPinned ? t('sidebar.unpin') : t('sidebar.pin')}
+        >
+          <i className={`fa-solid fa-thumbtack ${isPinned ? 'is-active' : ''}`} aria-hidden="true"></i>
+        </button>
+      </div>
     );
   };
 
@@ -610,16 +744,27 @@ const Sidebar = () => {
             <i className="fa-solid fa-magnifying-glass search-icon" aria-hidden="true"></i>
             <input
               type="text"
-              className="search-input"
+              className={`search-input ${!searchQuery ? 'has-shortcut' : ''}`}
               aria-label="Search menu"
               placeholder={t('sidebar.searchPlaceholder')}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  setSearchQuery('');
+                  e.currentTarget.blur();
+                }
+              }}
+              ref={searchInputRef}
+              aria-keyshortcuts="Control+K Meta+K"
             />
             {searchQuery && (
               <button className="search-clear-btn" onClick={() => setSearchQuery('')} aria-label="Clear search">
                 <i className="fa-solid fa-times" aria-hidden="true"></i>
               </button>
+            )}
+            {!searchQuery && (
+              <span className="search-shortcut" aria-hidden="true">Ctrl K</span>
             )}
           </div>
         </div>
@@ -644,6 +789,33 @@ const Sidebar = () => {
             <i className="fa-solid fa-chart-pie" aria-hidden="true"></i>
             <span>{t('sidebar.dashboard')}</span>
           </Link>
+
+          {pinnedItems.length > 0 && (
+            <div className="sidebar-section">
+              <div className="sidebar-section-header">
+                <span>{t('sidebar.pinned')}</span>
+              </div>
+              {pinnedItems.map((item) => renderSideLink(item))}
+            </div>
+          )}
+
+          {recentItems.length > 0 && (
+            <div className="sidebar-section">
+              <div className="sidebar-section-header">
+                <span>{t('sidebar.recent')}</span>
+                <button
+                  type="button"
+                  className="sidebar-section-action"
+                  onClick={clearRecent}
+                  aria-label={t('sidebar.clearRecent')}
+                  title={t('sidebar.clearRecent')}
+                >
+                  <i className="fa-solid fa-xmark" aria-hidden="true"></i>
+                </button>
+              </div>
+              {recentItems.map((item) => renderSideLink(item))}
+            </div>
+          )}
 
           {Object.keys(filteredMenuData || {}).map((category) => {
             const isCategoryCollapsed = Boolean(collapsedCategories[category]);
@@ -671,6 +843,7 @@ const Sidebar = () => {
             );
           })}
 
+          {canShowContentStudio && renderSideLink(CONTENT_STUDIO_MENU_ITEM)}
           <div className="nav-label">{t('sidebar.account')}</div>
           <Link
             to="/profile"

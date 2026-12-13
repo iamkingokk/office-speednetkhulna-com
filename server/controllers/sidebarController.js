@@ -1,5 +1,5 @@
 const pool = require('../utilities/db');
-const { resolvePermission, isSuperAdmin: resolveIsSuperAdmin } = require('../utilities/permissionRegistry');
+const { canManageCallRecordings, canManageContentStudio, resolvePermission, isSuperAdmin: resolveIsSuperAdmin } = require('../utilities/permissionRegistry');
 const ALWAYS_VISIBLE_LINKS = new Set(['/employees']);
 const HR_DOCUMENTS_LANDING_PATH = '/hr-documents';
 const HR_DOCUMENTS_LEGACY_LINKS = new Set([
@@ -43,6 +43,9 @@ const getSidebarData = async (req, res) => {
     // 1. User Context from auth middleware
     const { id: userId, role_name, permissions } = req.user;
     const isSuperAdmin = resolveIsSuperAdmin(req.user);
+    const canAccessCallRecordings = canManageCallRecordings(req.user);
+    const contentStudioEnabled = process.env.CONTENT_STUDIO_MEDIA_ENABLED === 'true' &&
+      canManageContentStudio(req.user);
 
     // 2. Fetch menus from DB (Super Admin sees all, others only visible)
     const menuQuery = isSuperAdmin
@@ -55,6 +58,7 @@ const getSidebarData = async (req, res) => {
     if (isSuperAdmin && allMenus.length === 0) {
       return res.json({
         role: role_name || 'Super Admin',
+        contentStudioEnabled,
         menuData: {
           'Leave Management': [
             { id: 1003, menu_name: 'Apply Leave', link: '/apply-leave', icon: 'fa-paper-plane', children: [] },
@@ -79,6 +83,7 @@ const getSidebarData = async (req, res) => {
             { id: 1012, menu_name: 'Internet Registration', link: '/internet-registration', icon: 'fa-wifi', children: [] },
             { id: 1015, menu_name: 'Support Tickets', link: '/support', icon: 'fa-headset', children: [] },
             { id: 1016, menu_name: 'MikroTik Routers', link: '/support/routers', icon: 'fa-network-wired', children: [] },
+            { id: 1019, menu_name: 'Call Recordings', link: '/call-recordings', icon: 'fa-headphones', children: [] },
           ],
           'System': [
             { id: 1006, menu_name: 'Permissions', link: '/manage-permissions', icon: 'fa-user-shield', children: [] },
@@ -109,6 +114,7 @@ const getSidebarData = async (req, res) => {
       }
 
       if (normalizedLink === '/manage-leaves') return canManageLeaves;
+      if (normalizedLink === '/call-recordings') return canAccessCallRecordings;
       if (isSuperAdmin || (permissions && permissions['all_access'])) return true;
       if (ALWAYS_VISIBLE_LINKS.has(normalizedLink)) return true;
       // MikroTik Routers is strictly gated: only roles explicitly granted
@@ -238,6 +244,19 @@ const getSidebarData = async (req, res) => {
       visibleMenus.push({ id: 1016, menu_name: 'MikroTik Routers', link: '/support/routers', icon: 'fa-network-wired', category: 'Internet', parent_id: null, sort_order: 52 });
     }
 
+    const hasCallRecordings = visibleMenus.some((m) => normalizeMenuLink(m.link) === '/call-recordings');
+    if (canAccessCallRecordings && !hasCallRecordings) {
+      visibleMenus.push({
+        id: 1019,
+        menu_name: 'Call Recordings',
+        link: '/call-recordings',
+        icon: 'fa-headphones',
+        category: 'Internet',
+        parent_id: null,
+        sort_order: 55,
+      });
+    }
+
     const canAccessAssetManagement =
       isSuperAdmin
       || (permissions && (
@@ -275,6 +294,23 @@ const getSidebarData = async (req, res) => {
         category: tasksEngMenu?.category || 'Reseller Management',
         parent_id: tasksEngMenu?.parent_id ?? null,
         sort_order: tasksEngMenu ? (Number(tasksEngMenu.sort_order ?? 50) + 1) : 55,
+      });
+    }
+
+    const canAccessPayroll =
+      isSuperAdmin
+      || resolvePermission(req.user, 'payroll.manage')
+      || resolvePermission(req.user, 'payroll.view');
+    const hasPayroll = visibleMenus.some((m) => normalizeMenuLink(m.link) === '/payroll');
+    if (canAccessPayroll && !hasPayroll) {
+      visibleMenus.push({
+        id: 1020,
+        menu_name: 'Payroll',
+        link: '/payroll',
+        icon: 'fa-money-check-dollar',
+        category: 'Employees',
+        parent_id: null,
+        sort_order: 31,
       });
     }
 
@@ -360,6 +396,7 @@ const getSidebarData = async (req, res) => {
 
     res.json({
       role: role_name || 'Staff',
+      contentStudioEnabled,
       menuData: finalGroupedMenus
     });
 

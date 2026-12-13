@@ -22,6 +22,14 @@
 - `whatsapp-worker/` -> Standalone WhatsApp worker (`PORT=4010` in production via PM2)
 - `technician-app/` -> Expo React Native app (`npx expo start`); see [`technician-app/README.md`](../technician-app/README.md)
 
+## Call Recordings bulk import
+
+Apply `20261213_call_recording_imports.sql` before releasing the frontend. Run `npm run recordings:imports` from the server package as a supervised process on the storage host with private PostgreSQL and Call Recordings S3 access.
+
+Set `CALL_RECORDINGS_IMPORT_SCRATCH` to a private directory on the storage volume. Keep at least 14 GiB free for the source archive, one audio entry, and the worker's free-space reserve. The initial limits are 10 GiB per ZIP, 10,000 archive entries, 32 GiB expanded per ZIP, and 2 GiB per audio file.
+
+PostgreSQL records acknowledged upload parts and completed entries. If the browser loses access to a ZIP after refresh, reselect the same file to resume. The worker resumes unfinished jobs after a restart and releases staging space after a successful import.
+
 ## Local run
 1. Double-click `run-local.bat` (project root)
 2. Open `http://localhost:5173` (Office UI) — Backend runs on `http://localhost:5000`

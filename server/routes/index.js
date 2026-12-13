@@ -7,6 +7,8 @@ router.use('/public', require('./publicRoutes'));
 
 // ── Auth ────────────────────────────────────────────────────
 router.use('/auth', require('./auth'));
+router.use('/content-studio', require('./contentStudioMediaRoutes'));
+router.use('/call-recordings', require('./callRecordingRoutes'));
 
 // ── Dashboard ───────────────────────────────────────────────
 router.use('/dashboard/admin', require('./adminDashboardRoutes'));
@@ -24,6 +26,7 @@ router.use('/roles', require('./roleRoutes'));
 router.use('/permissions', require('./permissionRoutes'));
 router.use('/phone-directory', require('./phoneDirectoryRoutes'));
 router.use('/attendance', require('./attendanceRoutes'));
+router.use('/payroll', require('./payrollRoutes'));
 
 // ── Leave Management ────────────────────────────────────────
 router.use('/leaves', require('./leaveRoutes'));

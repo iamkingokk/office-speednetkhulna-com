@@ -30,6 +30,14 @@ export default defineConfig(({ mode }) => {
       open: true,
       // Proxy API requests to backend server
       proxy: {
+        '/api/call-recordings': {
+          target: 'http://localhost:5000',
+          changeOrigin: false
+        },
+        '/api/content-studio': {
+          target: 'http://localhost:5000',
+          changeOrigin: false
+        },
         '/api': {
           target: 'http://localhost:5000',
           changeOrigin: true
@@ -37,6 +45,11 @@ export default defineConfig(({ mode }) => {
         '/uploads': {
           target: 'http://localhost:5000',
           changeOrigin: true
+        },
+        '/content-studio': {
+          target: 'http://localhost:5000',
+          changeOrigin: true,
+          rewrite: path => path.replace(/^\/content-studio/, '/api/content-studio/ui')
         }
       }
     },

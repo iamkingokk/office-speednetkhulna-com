@@ -14,6 +14,14 @@ npm-debug.log*
 # Database
 *.sql
 !migrations/20261005_reconciliation_statuses.sql
+!migrations/20261209_content_studio_storage.sql
+!migrations/20261213_content_studio_multipart.sql
+!migrations/20261212_call_recordings.sql
+!migrations/20261213_call_recording_imports.sql
+!migrations/20261212_call_recordings_sha256.sql
+!migrations/20261212_payroll_module.sql
+!migrations/20261213_call_recordings_permission.sql
+!migrations/20261213_content_studio_permission.sql
 !migrations/20261015_support_reports_menu.sql
 !migrations/20261208_attendance_status_constraint.sql
 *.sql.gz

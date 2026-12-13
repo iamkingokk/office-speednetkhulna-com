@@ -45,6 +45,14 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const NID_RE = /^\d{10}(\d{3,7})?$/;
 const normalizeBloodGroup = (value) => value == null ? value : String(value).trim().toUpperCase();
 const BLOOD_GROUPS = new Set(['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-']);
+const parseBooleanInput = (value, fallback = false) => {
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'number') return value === 1;
+  const normalized = String(value ?? '').trim().toLowerCase();
+  if (['true', '1', 'on', 'yes'].includes(normalized)) return true;
+  if (['false', '0', 'off', 'no', ''].includes(normalized)) return false;
+  return fallback;
+};
 const RESERVED_EMPLOYEE_ID = 'sn-01';
 const MAX_EMPLOYEE_ID_LEN = 40;
 
@@ -289,7 +297,7 @@ const addEmployee = async (req, res) => {
     const start_time = office_start_time ? String(office_start_time).trim() : '09:30:00';
     const end_time = office_end_time ? String(office_end_time).trim() : '19:30:00';
     const grace_min = grace_period_minutes !== undefined && grace_period_minutes !== '' ? parseInt(grace_period_minutes, 10) : 15;
-    const night_shift = Boolean(is_night_shift);
+    const night_shift = parseBooleanInput(is_night_shift);
     const biometric_pin = req.body.biometric_pin && String(req.body.biometric_pin).trim() ? String(req.body.biometric_pin).trim() : null;
     if (!password) return res.status(400).json({ message: 'Password is required', field: 'password' });
     if (String(password).length < MIN_PASSWORD_LEN) return res.status(400).json({ message: `Password must be at least ${MIN_PASSWORD_LEN} characters`, field: 'password' });
@@ -423,7 +431,9 @@ const updateEmployee = async (req, res) => {
     const updatedOfficeStart = office_start_time !== undefined && String(office_start_time).trim() !== '' ? String(office_start_time).trim() : (currentUserData.office_start_time || '09:30:00');
     const updatedOfficeEnd = office_end_time !== undefined && String(office_end_time).trim() !== '' ? String(office_end_time).trim() : (currentUserData.office_end_time || '19:30:00');
     const updatedGraceMinutes = grace_period_minutes !== undefined && String(grace_period_minutes).trim() !== '' ? parseInt(grace_period_minutes, 10) : (currentUserData.grace_period_minutes ?? 15);
-    const updatedNightShift = is_night_shift !== undefined ? Boolean(is_night_shift) : Boolean(currentUserData.is_night_shift);
+    const updatedNightShift = is_night_shift !== undefined
+      ? parseBooleanInput(is_night_shift, Boolean(currentUserData.is_night_shift))
+      : Boolean(currentUserData.is_night_shift);
     let employee_id = req.body.employee_id !== undefined ? String(req.body.employee_id).trim() : currentUserData.employee_id;
     if (!employee_id) employee_id = currentUserData.employee_id;
     // SN-01 is reserved (master all_access holder): reject only when the value

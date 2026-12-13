@@ -115,6 +115,21 @@ const VERIFICATION_QUESTION_SETS = {
     { key: 'problem_resolved', text: 'আপনার সমস্যাটির সমাধান হয়েছে কি?' },
     { key: 'representative_satisfied', text: 'আমাদের প্রতিনিধির ব্যবহারে আপনি সন্তুষ্ট কি?' },
   ],
+  line_open: [
+    {
+      key: 'disconnect_reason',
+      text: 'সংযোগ বন্ধের মূল কারণ কী ছিল?',
+      type: 'select',
+      options: [
+        'House Shifting',
+        'Service Issue',
+        'Shift to other ISP',
+        'Personal Issue',
+        'Shift From Khulna',
+        'No Comments',
+      ],
+    },
+  ],
 };
 const VERIFICATION_TYPE_LABELS = {
   shifting: 'Shifting',
@@ -122,6 +137,7 @@ const VERIFICATION_TYPE_LABELS = {
   qc: 'QC Support',
   support: 'Support',
   on_call_support: 'On-Call Support',
+  line_open: 'Line Open (Retention)',
 };
 const VERIFICATION_CALL_OUTCOMES = [
   { value: 'no_answer', label: 'ফোন রিসিভ করেননি' },
@@ -137,6 +153,7 @@ const getVerificationType = (ticket) => {
   const category = String(ticket?.category || ticket?.category_name || '').toLowerCase().replace(/[\s-]+/g, '_');
   if (ticket?.is_on_call_support || ticket?.is_on_call || ticket?.resolution_type === 'on_call' || categoryId === 918 || category.includes('on_call')) return 'on_call_support';
   if (categoryId === 915 || category.includes('shifting')) return 'shifting';
+  if (categoryId === 903 || category.includes('line_open')) return 'line_open';
   if (categoryId === 904 || category.includes('new_connection')) return 'new_connection';
   if (categoryId === 912 || ticket?.is_qc_support || category.includes('qc')) return 'qc';
   return 'support';
@@ -2310,6 +2327,81 @@ const SupportTickets = ({
                       </div>
                     );
                   })}
+                  {verificationType === 'line_open' && (() => {
+                    const reason = verifyForm.answers?.disconnect_reason;
+                    if (!reason || reason === 'Personal Issue') return null;
+                    const followUps = [];
+                    if (reason === 'Service Issue' || reason === 'No Comments') {
+                      followUps.push(
+                        { key: 'informed_customer_care', text: 'Customer Care-এ জানিয়েছিলেন?', type: 'boolean' },
+                        { key: 'problem_solved', text: 'কোনো সমাধান হয়েছে কি?', type: 'boolean' },
+                        { key: 'will_return', text: 'পুরনো সমস্যা সমাধান হলে Speednet-এ ব্যাক করবেন?', type: 'boolean' },
+                        { key: 'current_isp', text: 'এখন কোন কোম্পানির নেট ব্যবহার করছেন?', type: 'text', placeholder: 'ISP নাম লিখুন' },
+                      );
+                    } else if (reason === 'House Shifting') {
+                      followUps.push(
+                        { key: 'new_location', text: 'কোন লোকেশনে চলে গেছেন?', type: 'text', placeholder: 'নতুন লোকেশন লিখুন' },
+                        { key: 'branch_connection_taken', text: 'ব্রাঞ্চে শিফট হয়ে Speednet কানেকশন নিয়েছেন?', type: 'boolean' },
+                      );
+                      if (verifyForm.answers?.branch_connection_taken === false) {
+                        followUps.push(
+                          { key: 'no_connection_reason', text: 'কানেকশন না নেওয়ার কারণ কী?', type: 'text', placeholder: 'কারণ লিখুন' },
+                        );
+                      }
+                    } else if (reason === 'Shift to other ISP') {
+                      followUps.push(
+                        { key: 'current_isp', text: 'কোন কোম্পানির নেট নিয়েছেন?', type: 'text', placeholder: 'ISP নাম লিখুন' },
+                        { key: 'will_return', text: 'কমপ্লেইন সমাধান করলে Speednet-এ ব্যাক করবেন?', type: 'boolean' },
+                      );
+                    } else if (reason === 'Shift From Khulna') {
+                      followUps.push(
+                        { key: 'new_location', text: 'কোন লোকেশনে চলে গেছেন?', type: 'text', placeholder: 'নতুন লোকেশন/জেলা লিখুন' },
+                      );
+                    }
+                    const closingHint = reason === 'House Shifting'
+                      ? 'স্যার সেখানে আমাদের কভারেজ আছে, আপনি চাইলে আমাদের টিম কানেকশন সেটআপ করে দিয়ে আসবে।'
+                      : reason === 'Shift to other ISP'
+                        ? 'স্যার যদি switch করেন kindly জানাবেন, আপনি চাইলে আমাদের টিম কানেকশন সেটআপ করে দিয়ে আসবে।'
+                        : reason === 'Shift From Khulna'
+                          ? 'স্যার যদি কখনো খুলনাতে আসেন kindly Speednet-এর কানেকশন নিবেন।'
+                          : 'স্যার যদি কখনো switch করেন kindly Speednet-এর কানেকশন নিবেন।';
+                    return (
+                      <>
+                        {followUps.map((fq) => {
+                          const val = verifyForm.answers?.[fq.key];
+                          const setVal = (v) => setVerifyForm((current) => ({
+                            ...current,
+                            answers: { ...current.answers, [fq.key]: v },
+                          }));
+                          return (
+                            <div key={fq.key} className="d-flex justify-content-between align-items-center flex-wrap py-2 border-bottom">
+                              <span className="small fw-semibold" style={{ flex: '1 1 200px' }}>{fq.text}</span>
+                              {fq.type === 'text' ? (
+                                <input
+                                  type="text"
+                                  className="form-control form-control-sm"
+                                  style={{ width: 200 }}
+                                  disabled={!verificationEditMode}
+                                  value={val ?? ''}
+                                  placeholder={fq.placeholder}
+                                  onChange={(e) => setVal(e.target.value)}
+                                />
+                              ) : (
+                                <div className="btn-group btn-group-sm">
+                                  <button type="button" disabled={!verificationEditMode} className={`btn ${val === true ? 'btn-success' : 'btn-outline-secondary'}`} onClick={() => setVal(true)}>✓ হ্যাঁ</button>
+                                  <button type="button" disabled={!verificationEditMode} className={`btn ${val === false ? 'btn-danger' : 'btn-outline-secondary'}`} onClick={() => setVal(false)}>✗ না</button>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                        <div className="small text-success bg-light rounded p-2 mt-2 border">
+                          <i className="fas fa-comment-dots me-1" aria-hidden="true" />
+                          {closingHint}
+                        </div>
+                      </>
+                    );
+                  })()}
                 </div>
               )}
             </div>
@@ -3811,7 +3903,9 @@ const SupportTickets = ({
             ? Number.isInteger(verifyForm.answers?.[question.key]) &&
               verifyForm.answers[question.key] >= 0 &&
               verifyForm.answers[question.key] <= 10
-            : typeof verifyForm.answers?.[question.key] === 'boolean'
+            : question.type === 'select'
+              ? Boolean(verifyForm.answers?.[question.key])
+              : typeof verifyForm.answers?.[question.key] === 'boolean'
         ));
         const hasActiveCallAttempt = Number(verifyingTicket.verification_attempt_id) > 0;
         const customerName = verifyingTicket.customer_name || verifyingTicket.name || verifyingTicket.customer_snapshot?.name || 'গ্রাহক';
@@ -3829,6 +3923,25 @@ const SupportTickets = ({
           qc: `আসসালামু আলাইকুম ${customerName} স্যার, Speednet থেকে বলছি। সেবা সংক্রান্ত বিষয়ে কথা বলার সময় হবে কি? স্যার, আপনার গ্রাহক ID ${customerId}; connection ব্যবহার করতে কোনো problem পাচ্ছেন কি? আমাদের service-কে ১০-এর মধ্যে কত rating দেবেন? ধন্যবাদ স্যার, Speednet-এর সঙ্গে থাকার জন্য।`,
           support: `আসসালামু আলাইকুম ${customerName} স্যার, Speednet থেকে বলছি। সেবা সংক্রান্ত বিষয়ে কথা বলার সময় হবে কি? স্যার, ${serviceDate}-এ একটি support নিয়েছিলেন। Support-টি বুঝে পেয়েছেন কি? Support বাবদ কোনো payment করেছেন কি? আমাদের support team-এর ব্যবহারে সন্তুষ্ট কি? ধন্যবাদ স্যার, Speednet-এর সঙ্গে থাকার জন্য।`,
           on_call_support: `আসসালামু আলাইকুম স্যার/ম্যাডাম। আপনি ${complaintDate} তারিখে একটি complaint করেছিলেন। সমস্যাটির সমাধান হয়েছে কি? (হ্যাঁ/না)। আমাদের প্রতিনিধির ব্যবহারে কি আপনি সন্তুষ্ট? (হ্যাঁ/না)।`,
+          line_open: (() => {
+            const r = verifyForm.answers?.disconnect_reason;
+            if (r === 'Service Issue' || r === 'No Comments') {
+              return `• স্যার Customer Care-এ জানিয়েছিলেন? কোনো সমাধান হয়েছে কি?\n• স্যার আপনার পুরনো সমস্যা সমাধান করা হলে আপনি কি Speednet-এ ব্যাক করবেন?\n• স্যার এখন কোন কোম্পানির নেট ব্যবহার করছেন?\n• স্যার যদি কখনো switch করেন kindly Speednet-এর কানেকশন নিবেন।`;
+            }
+            if (r === 'House Shifting') {
+              return `• স্যার কোন লোকেশনে চলে গেছেন?\n• স্যার সেখানে আমাদের কভারেজ আছে, আপনি চাইলে আমাদের টিম কানেকশন সেটআপ করে দিয়ে আসবে।\n• (ব্রাঞ্চে শিফট হয়ে থাকলে Speednet-এর কানেকশন নিয়েছেন কি না তা নিশ্চিত করুন ও না নিলে কারণ লিখে আপডেট করুন।)`;
+            }
+            if (r === 'Shift to other ISP') {
+              return `• স্যার কোন কোম্পানির নেট নিয়েছেন?\n• স্যার আপনার কমপ্লেইনগুলো সমাধান করলে কি Speednet-এ ব্যাক করবেন?\n• স্যার যদি switch করেন kindly জানাবেন, আপনি চাইলে আমাদের টিম কানেকশন সেটআপ করে দিয়ে আসবে।`;
+            }
+            if (r === 'Personal Issue') {
+              return `• স্যার যদি কখনো কানেকশন switch করেন kindly Speednet-এর কানেকশন নিবেন।`;
+            }
+            if (r === 'Shift From Khulna') {
+              return `• স্যার কোন লোকেশনে চলে গেছেন?\n• স্যার যদি কখনো খুলনাতে আসেন kindly Speednet-এর কানেকশন নিবেন।`;
+            }
+            return '(উপরের ড্রপডাউন থেকে গ্রাহকের কারণ সিলেক্ট করলে পরবর্তী কথোপকথনের স্ক্রিপ্ট এখানে দেখাবে।)';
+          })(),
         };
         return (
           <div className="support-modal-backdrop support-modal-backdrop-verification" onMouseDown={(e) => { if (e.target === e.currentTarget) requestCloseVerification(); }}>
@@ -3914,6 +4027,14 @@ const SupportTickets = ({
                         ? 'এই category-র প্রশ্নগুলোর উত্তর এখনো সংরক্ষিত নেই:'
                         : 'সংরক্ষিত উত্তর:'}
                   </p>
+                  {verificationType === 'line_open' && (
+                    <div
+                      className="form-control mb-2 bg-light"
+                      style={{ whiteSpace: 'pre-wrap', height: 'auto', lineHeight: 1.55, fontSize: '0.92rem' }}
+                    >
+                      {`আসসালামু আলাইকুম ${customerName} স্যার, ইন্টারনেট অফিস Speednet থেকে কল করেছিলাম। স্যার ভালো আছেন? স্যার Speednet-এর সংযোগটি ব্যবহার করছেন না, সংযোগ বন্ধের মূল কারণ কী ছিল তা জানার জন্য কল করেছি।`}
+                    </div>
+                  )}
                   {activeVerificationQuestions.map((q) => {
                     const answer = verifyForm.answers?.[q.key];
                     const updateAnswer = (value) => setVerifyForm((current) => ({
@@ -3928,6 +4049,13 @@ const SupportTickets = ({
                         {q.type === 'rating' ? (
                           <select className="form-select form-select-sm" style={{ width: 110 }} disabled={!verificationEditMode} value={verifyForm.answers?.[q.key] ?? ''} onChange={(e) => setVerifyForm((current) => ({ ...current, answers: { ...current.answers, [q.key]: e.target.value === '' ? null : Number(e.target.value) } }))}>
                             <option value="">বাছাই করুন</option>{Array.from({ length: 11 }, (_, n) => <option key={n} value={n}>{n}/10</option>)}
+                          </select>
+                        ) : q.type === 'select' ? (
+                          <select className="form-select form-select-sm" style={{ width: 200 }} disabled={!verificationEditMode} value={verifyForm.answers?.[q.key] ?? ''} onChange={(e) => updateAnswer(e.target.value || null)}>
+                            <option value="">বাছাই করুন</option>
+                            {(q.options || []).map((opt) => (
+                              <option key={opt} value={opt}>{opt}</option>
+                            ))}
                           </select>
                         ) : <div className="btn-group btn-group-sm">
                           <button
@@ -3950,12 +4078,96 @@ const SupportTickets = ({
                       </div>
                     );
                   })}
+                  {verificationType === 'line_open' && (() => {
+                    const reason = verifyForm.answers?.disconnect_reason;
+                    if (!reason || reason === 'Personal Issue') return null;
+                    const followUps = [];
+                    if (reason === 'Service Issue' || reason === 'No Comments') {
+                      followUps.push(
+                        { key: 'informed_customer_care', text: 'Customer Care-এ জানিয়েছিলেন?', type: 'boolean' },
+                        { key: 'problem_solved', text: 'কোনো সমাধান হয়েছে কি?', type: 'boolean' },
+                        { key: 'will_return', text: 'পুরনো সমস্যা সমাধান হলে Speednet-এ ব্যাক করবেন?', type: 'boolean' },
+                        { key: 'current_isp', text: 'এখন কোন কোম্পানির নেট ব্যবহার করছেন?', type: 'text', placeholder: 'ISP নাম লিখুন' },
+                      );
+                    } else if (reason === 'House Shifting') {
+                      followUps.push(
+                        { key: 'new_location', text: 'কোন লোকেশনে চলে গেছেন?', type: 'text', placeholder: 'নতুন লোকেশন লিখুন' },
+                        { key: 'branch_connection_taken', text: 'ব্রাঞ্চে শিফট হয়ে Speednet কানেকশন নিয়েছেন?', type: 'boolean' },
+                      );
+                      if (verifyForm.answers?.branch_connection_taken === false) {
+                        followUps.push(
+                          { key: 'no_connection_reason', text: 'কানেকশন না নেওয়ার কারণ কী?', type: 'text', placeholder: 'কারণ লিখুন' },
+                        );
+                      }
+                    } else if (reason === 'Shift to other ISP') {
+                      followUps.push(
+                        { key: 'current_isp', text: 'কোন কোম্পানির নেট নিয়েছেন?', type: 'text', placeholder: 'ISP নাম লিখুন' },
+                        { key: 'will_return', text: 'কমপ্লেইন সমাধান করলে Speednet-এ ব্যাক করবেন?', type: 'boolean' },
+                      );
+                    } else if (reason === 'Shift From Khulna') {
+                      followUps.push(
+                        { key: 'new_location', text: 'কোন লোকেশনে চলে গেছেন?', type: 'text', placeholder: 'নতুন লোকেশন/জেলা লিখুন' },
+                      );
+                    }
+                    const closingHint = reason === 'House Shifting'
+                      ? 'স্যার সেখানে আমাদের কভারেজ আছে, আপনি চাইলে আমাদের টিম কানেকশন সেটআপ করে দিয়ে আসবে।'
+                      : reason === 'Shift to other ISP'
+                        ? 'স্যার যদি switch করেন kindly জানাবেন, আপনি চাইলে আমাদের টিম কানেকশন সেটআপ করে দিয়ে আসবে।'
+                        : reason === 'Shift From Khulna'
+                          ? 'স্যার যদি কখনো খুলনাতে আসেন kindly Speednet-এর কানেকশন নিবেন।'
+                          : 'স্যার যদি কখনো switch করেন kindly Speednet-এর কানেকশন নিবেন।';
+                    return (
+                      <>
+                        {followUps.map((fq) => {
+                          const val = verifyForm.answers?.[fq.key];
+                          const setVal = (v) => setVerifyForm((current) => ({
+                            ...current,
+                            answers: { ...current.answers, [fq.key]: v },
+                          }));
+                          return (
+                            <div key={fq.key} className="d-flex justify-content-between align-items-center flex-wrap py-2 border-bottom">
+                              <span className="small fw-semibold" style={{ flex: '1 1 200px' }}>{fq.text}</span>
+                              {fq.type === 'text' ? (
+                                <input
+                                  type="text"
+                                  className="form-control form-control-sm"
+                                  style={{ width: 200 }}
+                                  disabled={!verificationEditMode}
+                                  value={val ?? ''}
+                                  placeholder={fq.placeholder}
+                                  onChange={(e) => setVal(e.target.value)}
+                                />
+                              ) : (
+                                <div className="btn-group btn-group-sm">
+                                  <button type="button" disabled={!verificationEditMode} className={`btn ${val === true ? 'btn-success' : 'btn-outline-secondary'}`} onClick={() => setVal(true)}>✓ হ্যাঁ</button>
+                                  <button type="button" disabled={!verificationEditMode} className={`btn ${val === false ? 'btn-danger' : 'btn-outline-secondary'}`} onClick={() => setVal(false)}>✗ না</button>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                        <div className="small text-success bg-light rounded p-2 mt-2 border">
+                          <i className="fas fa-comment-dots me-1" aria-hidden="true" />
+                          {closingHint}
+                        </div>
+                      </>
+                    );
+                  })()}
                 </div>
 
-                <label className="form-label fw-bold small">
-                  {verificationType === 'on_call_support' ? 'On-Call Support Script' : 'কথোপকথনের script'}
-                </label>
-                <textarea className="form-control mb-3" rows={verificationType === 'new_connection' ? 6 : 4} readOnly value={callScripts[verificationType]} />
+                {verificationType !== 'line_open' && (
+                  <>
+                    <label className="form-label fw-bold small">
+                      {verificationType === 'on_call_support' ? 'On-Call Support Script' : 'কথোপকথনের script'}
+                    </label>
+                    <div
+                      className="form-control mb-3 bg-light"
+                      style={{ whiteSpace: 'pre-wrap', height: 'auto', minHeight: '72px', lineHeight: 1.55, fontSize: '0.92rem' }}
+                    >
+                      {callScripts[verificationType]}
+                    </div>
+                  </>
+                )}
 
                 <div className="verification-report-comments">
                   <label className="form-label fw-bold small" htmlFor="verification-feedback">

@@ -1535,7 +1535,14 @@ const saveVerificationCall = async (req, res) => {
     const v = result.rows[0];
     const yesCount = expectedAnswers ? Object.values(expectedAnswers).filter((x) => x === true).length : legacyAnswers.filter((x) => x === true).length;
     const fb = String(v.feedback_remarks || '').trim();
-    const vMsg = `Verification call ${existing ? 'corrected' : 'completed'} (${expectedAnswers ? `${Object.keys(expectedAnswers).length} category answers recorded` : `${yesCount}/7 positive`})` + (fb ? ` — ${fb.substring(0, 120)}` : '');
+    const formatAnswerSummary = (ansObj) => Object.entries(ansObj)
+      .map(([k, val]) => {
+        const label = k.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+        const formatted = typeof val === 'boolean' ? (val ? 'Yes' : 'No') : String(val);
+        return `${label}: ${formatted}`;
+      })
+      .join(', ');
+    const vMsg = `Verification call ${existing ? 'corrected' : 'completed'} (${expectedAnswers ? formatAnswerSummary(expectedAnswers) : `${yesCount}/7 positive`})` + (fb ? ` — ${fb.substring(0, 120)}` : '');
     const vStatus = ticketCheck.rows[0].status;
     await client.query(
       `INSERT INTO support_ticket_events (ticket_id,event_type,message,old_status,new_status,metadata,created_by) VALUES ($1,'verification',$2,$3,$3,$4::jsonb,$5)`,

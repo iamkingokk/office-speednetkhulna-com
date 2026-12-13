@@ -183,6 +183,10 @@ const getManagePermissionsData = async (req, res) => {
       }
     });
 
+    // These role and user controls share the legacy catalog keys.
+    permissionMap.delete('content_studio.manage');
+    permissionMap.delete('call_recordings.manage');
+
     const permissionColumns = Array.from(permissionMap.entries())
       .map(([permission_column, menu_name]) => ({ permission_column, menu_name }))
       .sort((a, b) => a.permission_column.localeCompare(b.permission_column));
