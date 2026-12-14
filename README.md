@@ -38,7 +38,7 @@ This repository contains the backend API, web portals, and background workers.
 - **Partner Portal (`client-partner/`):** Dedicated portal for channel partners to view commissions, payment history, invoices, and submit new/edit requests.
 
 ### 4. Office Operations, Assets & Procurement
-- **IT Assets & Procurement:** Asset Management (V1 & V2), Purchase Orders (Create/View POs), and device handover forms.
+- **IT Assets & Procurement:** Asset Management (V1 & V2 with Desk/Asset/In-Stock-vs-Booked/Allocation History views, auto-generated `SNK-DSK-*` & `SNK-PRD-*` Code-39 + QR labels, live camera/USB barcode scanner, public `/asset-track/:token` online verification page, and `/api/assets/track`), IT Asset catalog & stock management (`/it-assets` with Mobile IMEI, full PC specs, and barcodes), Vendor List & purchase tracking (`/vendor-list`), Purchase Orders (Create/View POs), and device handover forms.
 - **Internal Workflows:** Office work tracker, implementation approval forms, monthly all-employee meeting minutes, notice management, employee suggestions, and internal phone directory.
 
 ### 5. Security, RBAC & Observability

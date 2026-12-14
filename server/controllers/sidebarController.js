@@ -72,7 +72,9 @@ const getSidebarData = async (req, res) => {
           ],
           'Work & Assets': [
             { id: 1011, menu_name: 'Office Work Tracker', link: '/office-work-tracker', icon: 'fa-clipboard-list', children: [] },
+            { id: 1019, menu_name: 'IT Asset', link: '/it-assets', icon: 'fa-microchip', children: [] },
             { id: 1013, menu_name: 'Asset Management', link: '/asset-management', icon: 'fa-boxes-stacked', children: [] },
+            { id: 1020, menu_name: 'Vendor List', link: '/vendor-list', icon: 'fa-building', children: [] },
             { id: 1017, menu_name: 'Sales & Marketing', link: '/sales-marketing', icon: 'fa-route', children: [] },
           ],
           'Internet': [
@@ -117,6 +119,9 @@ const getSidebarData = async (req, res) => {
       // routers UI — e.g. Noc Executive must not see /support/routers.
       if (normalizedLink === '/support/routers') {
         return resolvePermission(req.user, 'support.router.manage');
+      }
+      if (normalizedLink === '/it-assets' || normalizedLink === '/it-products' || normalizedLink === '/vendor-list') {
+        return resolvePermission(req.user, 'assets.view') || resolvePermission(req.user, 'assets.manage');
       }
       if (!menu.permission_column) return true;
       return resolvePermission(req.user, menu.permission_column);
@@ -245,16 +250,51 @@ const getSidebarData = async (req, res) => {
         || resolvePermission(req.user, 'assets.view')
         || resolvePermission(req.user, 'assets.manage')
       ));
+    const hasItProducts = visibleMenus.some((m) => {
+      const nl = normalizeMenuLink(m.link);
+      return nl === '/it-assets' || nl === '/it-products';
+    });
+    if (canAccessAssetManagement && !hasItProducts) {
+      const existingAssetMenu = visibleMenus.find((m) => normalizeMenuLink(m.link) === '/asset-management');
+      visibleMenus.push({
+        id: 1019,
+        menu_name: 'IT Asset',
+        link: '/it-assets',
+        icon: 'fa-microchip',
+        category: existingAssetMenu?.category || 'Work & Assets',
+        parent_id: null,
+        sort_order: existingAssetMenu ? (Number(existingAssetMenu.sort_order ?? 62) - 0.5) : 61,
+      });
+    }
+
     const hasAssetManagement = visibleMenus.some((m) => normalizeMenuLink(m.link) === '/asset-management');
     if (canAccessAssetManagement && !hasAssetManagement) {
+      const itAssetMenu = visibleMenus.find((m) => {
+        const nl = normalizeMenuLink(m.link);
+        return nl === '/it-assets' || nl === '/it-products';
+      });
       visibleMenus.push({
         id: 1013,
         menu_name: 'Asset Management',
         link: '/asset-management',
         icon: 'fa-boxes-stacked',
-        category: 'Work & Assets',
+        category: itAssetMenu?.category || 'Work & Assets',
         parent_id: null,
-        sort_order: 41,
+        sort_order: itAssetMenu ? (Number(itAssetMenu.sort_order ?? 61) + 0.5) : 62,
+      });
+    }
+
+    const hasVendorList = visibleMenus.some((m) => normalizeMenuLink(m.link) === '/vendor-list');
+    if (canAccessAssetManagement && !hasVendorList) {
+      const assetMenu = visibleMenus.find((m) => normalizeMenuLink(m.link) === '/asset-management');
+      visibleMenus.push({
+        id: 1020,
+        menu_name: 'Vendor List',
+        link: '/vendor-list',
+        icon: 'fa-building',
+        category: assetMenu?.category || 'Work & Assets',
+        parent_id: null,
+        sort_order: assetMenu ? (Number(assetMenu.sort_order ?? 62) + 1) : 63,
       });
     }
 

@@ -15,6 +15,8 @@ export const getAssetComponentMovements = async (assetId) => (await apiClient.ge
 export const saveAssetDesk = async (payload) => (await apiClient.post('/api/assets/desks', payload)).data;
 export const updateAssetDesk = async (id, payload) => (await apiClient.put(`/api/assets/desks/${id}`, payload)).data;
 export const getAssetDeskHistory = async (id) => (await apiClient.get(`/api/assets/desks/${id}/history`)).data;
+export const assignAssetsToDesk = async (deskId, payload) => (await apiClient.post(`/api/assets/desks/${deskId}/assign-assets`, payload)).data;
+export const trackAssetOrDeskByCode = async (code) => (await apiClient.get('/api/assets/track', { params: { code } })).data;
 export const moveAsset = async (id, payload) => (await apiClient.post(`/api/assets/${id}/move`, payload)).data;
 export const getAssetMovements = async (params = {}) => (await apiClient.get('/api/assets/movements', { params })).data;
 export const getAssetWarranties = async () => (await apiClient.get('/api/assets/warranties')).data;

@@ -156,6 +156,7 @@ const ensureAssetSchema = async () => {
           updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
       `);
+      await pool.query(`ALTER TABLE assets ADD COLUMN IF NOT EXISTS imei_number VARCHAR(120) NULL`);
       await pool.query(`
         CREATE TABLE IF NOT EXISTS asset_movements (
           id BIGSERIAL PRIMARY KEY,
@@ -164,11 +165,15 @@ const ensureAssetSchema = async () => {
           from_desk_id BIGINT NULL REFERENCES asset_desks(id) ON DELETE SET NULL,
           to_office_id BIGINT NULL REFERENCES asset_offices(id) ON DELETE SET NULL,
           to_desk_id BIGINT NULL REFERENCES asset_desks(id) ON DELETE SET NULL,
+          from_user_id INTEGER NULL REFERENCES users(id) ON DELETE SET NULL,
+          to_user_id INTEGER NULL REFERENCES users(id) ON DELETE SET NULL,
           moved_by INTEGER NULL REFERENCES users(id) ON DELETE SET NULL,
           reason TEXT NULL,
           moved_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
       `);
+      await pool.query(`ALTER TABLE asset_movements ADD COLUMN IF NOT EXISTS from_user_id INTEGER NULL REFERENCES users(id) ON DELETE SET NULL`);
+      await pool.query(`ALTER TABLE asset_movements ADD COLUMN IF NOT EXISTS to_user_id INTEGER NULL REFERENCES users(id) ON DELETE SET NULL`);
       await pool.query(`
         CREATE TABLE IF NOT EXISTS asset_warranties (
           id BIGSERIAL PRIMARY KEY,
@@ -395,9 +400,44 @@ const ensureAssetSchema = async () => {
           ('Router', 'router'),
           ('Switch', 'switch'),
           ('Printer', 'printer'),
-          ('Accessory', 'accessory')
+          ('Accessory', 'accessory'),
+          ('Mobile', 'mobile')
         ON CONFLICT (slug) DO NOTHING
       `);
+
+      await pool.query(`ALTER TABLE asset_desks ADD COLUMN IF NOT EXISTS desk_code VARCHAR(60)`);
+      await pool.query(`
+        CREATE UNIQUE INDEX IF NOT EXISTS ux_asset_desks_desk_code
+        ON asset_desks(desk_code)
+        WHERE desk_code IS NOT NULL
+      `);
+      await pool.query(`
+        UPDATE asset_desks
+        SET desk_code = 'SN-DSK-' || LPAD(id::TEXT, 3, '0')
+        WHERE desk_code IS NULL OR TRIM(desk_code) = ''
+      `);
+      await pool.query(`ALTER TABLE asset_desks ADD COLUMN IF NOT EXISTS public_id UUID`);
+      await pool.query(`ALTER TABLE asset_desks ALTER COLUMN public_id SET DEFAULT gen_random_uuid()`);
+      await pool.query(`UPDATE asset_desks SET public_id = gen_random_uuid() WHERE public_id IS NULL`);
+      await pool.query(`ALTER TABLE asset_desks ALTER COLUMN public_id SET NOT NULL`);
+      await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS ux_asset_desks_public_id ON asset_desks(public_id)`);
+
+      await pool.query(`ALTER TABLE assets ADD COLUMN IF NOT EXISTS tracking_code VARCHAR(80)`);
+      await pool.query(`
+        CREATE UNIQUE INDEX IF NOT EXISTS ux_assets_tracking_code
+        ON assets(tracking_code)
+        WHERE tracking_code IS NOT NULL
+      `);
+      await pool.query(`
+        UPDATE assets
+        SET tracking_code = 'SNK-PRD-' || LPAD(id::TEXT, 4, '0')
+        WHERE tracking_code IS NULL OR TRIM(tracking_code) = ''
+      `);
+      await pool.query(`ALTER TABLE assets ADD COLUMN IF NOT EXISTS public_id UUID`);
+      await pool.query(`ALTER TABLE assets ALTER COLUMN public_id SET DEFAULT gen_random_uuid()`);
+      await pool.query(`UPDATE assets SET public_id = gen_random_uuid() WHERE public_id IS NULL`);
+      await pool.query(`ALTER TABLE assets ALTER COLUMN public_id SET NOT NULL`);
+      await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS ux_assets_public_id ON assets(public_id)`);
 
       schemaReady = true;
     })().catch((error) => {
@@ -473,7 +513,7 @@ const getMasterData = async (req, res) => {
                     FROM asset_issues i
                     WHERE i.desk_id = d.id AND i.status IN ('open', 'in_progress')
                   ) issue_stats ON TRUE
-                  ORDER BY o.sort_order ASC, d.desk_no ASC`),
+                  ORDER BY o.sort_order ASC, NULLIF(regexp_replace(d.desk_no, '[^0-9]', '', 'g'), '')::INT NULLS LAST, d.desk_no ASC`),
       pool.query(`SELECT * FROM asset_categories ORDER BY name ASC`),
       pool.query(`SELECT * FROM asset_vendors ORDER BY name ASC`),
       pool.query(`SELECT id, full_name, email, role, designation, department FROM users ORDER BY full_name ASC`)
@@ -534,12 +574,28 @@ const createDesk = async (req, res) => {
     const officeResult = await pool.query(`SELECT code FROM asset_offices WHERE id = $1`, [officeId]);
     if (!officeResult.rows.length) return res.status(400).json({ message: 'Office not found' });
     const floorLabel = officeResult.rows[0].code === 'HQ' ? normalizeDeskFloor(req.body?.floor_label) : null;
+    const customDeskCode = normalizeText(req.body?.desk_code).toUpperCase() || null;
+    if (customDeskCode && customDeskCode.length > 60) {
+      return res.status(400).json({ message: 'Desk code must be 60 characters or fewer' });
+    }
+    if (customDeskCode) {
+      const codeTaken = await pool.query(`SELECT 1 FROM asset_desks WHERE desk_code = $1 LIMIT 1`, [customDeskCode]);
+      if (codeTaken.rows.length) return res.status(409).json({ message: 'Desk code already exists' });
+    }
 
-    const result = await pool.query(
+    const insertedDesk = await pool.query(
       `INSERT INTO asset_desks (office_id, desk_no, desk_label, location_note, official_email, assigned_user_id, assigned_at, floor_label)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-       RETURNING *`,
+       RETURNING id`,
       [officeId, deskNo, deskLabel, locationNote, officialEmail, assignedUserId, assignedAt, floorLabel]
+    );
+
+    const result = await pool.query(
+      `UPDATE asset_desks
+       SET desk_code = COALESCE($2, 'SN-DSK-' || LPAD(id::TEXT, 3, '0'))
+       WHERE id = $1
+       RETURNING *`,
+      [insertedDesk.rows[0].id, customDeskCode]
     );
 
     if (assignedUserId) {
@@ -552,6 +608,7 @@ const createDesk = async (req, res) => {
     res.status(201).json(result.rows[0]);
   } catch (error) {
     console.error('createDesk:', error);
+    if (error?.code === '23505') return res.status(409).json({ message: 'Desk code already exists' });
     res.status(500).json({ message: 'Failed to create desk' });
   }
 };
@@ -592,6 +649,17 @@ const updateDesk = async (req, res) => {
     const officeExists = await pool.query(`SELECT id, code FROM asset_offices WHERE id = $1`, [nextOfficeId]);
     if (!officeExists.rows.length) return res.status(400).json({ message: 'Office not found' });
     const floorLabel = officeExists.rows[0].code === 'HQ' ? normalizeDeskFloor(req.body?.floor_label) : null;
+    const deskCodeInput = normalizeText(req.body?.desk_code).toUpperCase() || null;
+    if (deskCodeInput && deskCodeInput.length > 60) {
+      return res.status(400).json({ message: 'Desk code must be 60 characters or fewer' });
+    }
+    if (deskCodeInput && deskCodeInput !== prev.desk_code) {
+      const codeTaken = await pool.query(
+        `SELECT 1 FROM asset_desks WHERE desk_code = $1 AND id <> $2 LIMIT 1`,
+        [deskCodeInput, deskId]
+      );
+      if (codeTaken.rows.length) return res.status(409).json({ message: 'Desk code already exists' });
+    }
 
     await pool.query(
       `UPDATE asset_desks
@@ -601,10 +669,11 @@ const updateDesk = async (req, res) => {
            official_email = COALESCE($4, official_email),
            assigned_user_id = $5::INTEGER,
            floor_label = $6,
+           desk_code = COALESCE($8, desk_code),
            assigned_at = CASE WHEN $5::INTEGER IS NULL THEN assigned_at ELSE NOW() END,
            updated_at = NOW()
        WHERE id = $7`,
-      [nextOfficeId, deskLabel, locationNote, officialEmail, assignedUserId, floorLabel, deskId]
+      [nextOfficeId, deskLabel, locationNote, officialEmail, assignedUserId, floorLabel, deskId, deskCodeInput]
     );
 
     if (assignedUserId || officialEmail) {
@@ -634,6 +703,7 @@ const updateDesk = async (req, res) => {
     res.json(updated.rows[0]);
   } catch (error) {
     console.error('updateDesk:', error);
+    if (error?.code === '23505') return res.status(409).json({ message: 'Desk code already exists' });
     res.status(500).json({ message: 'Failed to update desk' });
   }
 };
@@ -740,10 +810,13 @@ const listAssets = async (req, res) => {
       params.push(`%${escapeLike(search)}%`);
       where.push(`(
         a.asset_tag ILIKE $${params.length} ESCAPE '\\'
+        OR COALESCE(a.tracking_code, '') ILIKE $${params.length} ESCAPE '\\'
         OR a.asset_name ILIKE $${params.length} ESCAPE '\\'
         OR a.brand ILIKE $${params.length} ESCAPE '\\'
         OR a.model ILIKE $${params.length} ESCAPE '\\'
         OR a.serial_number ILIKE $${params.length} ESCAPE '\\'
+        OR COALESCE(a.imei_number, '') ILIKE $${params.length} ESCAPE '\\'
+        OR COALESCE(d.desk_code, '') ILIKE $${params.length} ESCAPE '\\'
       )`);
     }
     if (officeId) {
@@ -765,17 +838,46 @@ const listAssets = async (req, res) => {
         o.name AS office_name,
         o.code AS office_code,
         d.desk_no,
+        d.desk_code,
+        d.public_id AS desk_public_id,
         d.desk_label,
+        d.floor_label AS desk_floor_label,
+        d.assigned_user_id AS desk_occupant_id,
+        du.full_name AS desk_occupant_name,
+        du.designation AS desk_occupant_designation,
+        au.full_name AS assigned_user_name,
+        au.designation AS assigned_user_designation,
+        au.email AS assigned_user_email,
         c.name AS category_name,
         v.name AS vendor_name,
-        COALESCE(component_stats.component_count, 0)::int AS component_count
+        COALESCE(component_stats.component_count, 0)::int AS component_count,
+        COALESCE(component_stats.components, '[]'::json) AS components
        FROM assets a
        LEFT JOIN asset_offices o ON o.id = a.office_id
        LEFT JOIN asset_desks d ON d.id = a.desk_id
+       LEFT JOIN users du ON du.id = d.assigned_user_id
+       LEFT JOIN users au ON au.id = a.assigned_user_id
        LEFT JOIN asset_categories c ON c.id = a.category_id
        LEFT JOIN asset_vendors v ON v.id = a.vendor_id
        LEFT JOIN LATERAL (
-         SELECT COUNT(*)::int AS component_count
+         SELECT
+           COUNT(*)::int AS component_count,
+           COALESCE(
+             json_agg(
+               json_build_object(
+                 'id', ac.id,
+                 'component_type', ac.component_type,
+                 'component_name', ac.component_name,
+                 'brand', ac.brand,
+                 'model', ac.model,
+                 'serial_number', ac.serial_number,
+                 'specification', ac.specification,
+                 'status', ac.status
+               )
+               ORDER BY ac.id ASC
+             ),
+             '[]'::json
+           ) AS components
          FROM asset_components ac
          WHERE ac.asset_id = a.id AND ac.status = 'active'
        ) component_stats ON TRUE
@@ -824,6 +926,7 @@ const createAsset = async (req, res) => {
       brand: normalizeText(req.body?.brand) || null,
       model: normalizeText(req.body?.model) || null,
       serial_number: normalizeText(req.body?.serial_number) || null,
+      imei_number: normalizeText(req.body?.imei_number) || null,
       purchase_date: normalizeText(req.body?.purchase_date) || null,
       purchase_price: parseNum(req.body?.purchase_price, 0),
       warranty_start_date: normalizeText(req.body?.warranty_start_date) || null,
@@ -834,45 +937,107 @@ const createAsset = async (req, res) => {
       notes: normalizeText(req.body?.notes) || null
     };
 
-    const result = await pool.query(
-      `INSERT INTO assets (
-        asset_tag, asset_name, category_id, vendor_id, office_id, desk_id, assigned_user_id,
-        brand, model, serial_number, purchase_date, purchase_price,
-        warranty_start_date, warranty_end_date, warranty_type, status, condition, notes
-      ) VALUES (
-        $1,$2,$3,$4,$5,$6,$7,
-        $8,$9,$10,$11,$12,
-        $13,$14,$15,$16,$17,$18
-      ) RETURNING *`,
-      [
-        payload.asset_tag,
-        payload.asset_name,
-        payload.category_id,
-        payload.vendor_id,
-        payload.office_id,
-        payload.desk_id,
-        payload.assigned_user_id,
-        payload.brand,
-        payload.model,
-        payload.serial_number,
-        payload.purchase_date,
-        payload.purchase_price,
-        payload.warranty_start_date,
-        payload.warranty_end_date,
-        payload.warranty_type,
-        payload.status,
-        payload.condition,
-        payload.notes
-      ]
-    );
+    const customTrackingCode = normalizeText(req.body?.tracking_code).toUpperCase() || null;
+
+    // Category tag (same source as IT units): match asset category name to IT category tag,
+    // fall back to the first 3 alphanumerics of the name, then GEN.
+    let categoryTag = 'GEN';
+    if (payload.category_id) {
+      try {
+        const tagRes = await pool.query(
+          `SELECT COALESCE(NULLIF(TRIM(ic.tag), ''), UPPER(LEFT(REGEXP_REPLACE(ac.name, '[^A-Za-z0-9]', '', 'g'), 3))) AS tag
+           FROM asset_categories ac
+           LEFT JOIN public.it_product_categories ic ON LOWER(TRIM(ic.name)) = LOWER(TRIM(ac.name))
+           WHERE ac.id = $1`,
+          [payload.category_id]
+        );
+        categoryTag = String(tagRes.rows[0]?.tag || '').toUpperCase() || 'GEN';
+      } catch (tagErr) {
+        // it_product_categories may not exist yet; use name-based fallback
+        const nameRes = await pool.query(`SELECT name FROM asset_categories WHERE id = $1`, [payload.category_id]);
+        categoryTag = String(nameRes.rows[0]?.name || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 3).toUpperCase() || 'GEN';
+      }
+    }
+
+    // Insert + tracking code in one transaction so the per-category sequence is race-free.
+    const client = await pool.connect();
+    let result;
+    try {
+      await client.query('BEGIN');
+      const insertedAsset = await client.query(
+        `INSERT INTO assets (
+          asset_tag, asset_name, category_id, vendor_id, office_id, desk_id, assigned_user_id,
+          brand, model, serial_number, imei_number, purchase_date, purchase_price,
+          warranty_start_date, warranty_end_date, warranty_type, status, condition, notes
+        ) VALUES (
+          $1,$2,$3,$4,$5,$6,$7,
+          $8,$9,$10,$11,$12,$13,
+          $14,$15,$16,$17,$18,$19
+        ) RETURNING id`,
+        [
+          payload.asset_tag,
+          payload.asset_name,
+          payload.category_id,
+          payload.vendor_id,
+          payload.office_id,
+          payload.desk_id,
+          payload.assigned_user_id,
+          payload.brand,
+          payload.model,
+          payload.serial_number,
+          payload.imei_number,
+          payload.purchase_date,
+          payload.purchase_price,
+          payload.warranty_start_date,
+          payload.warranty_end_date,
+          payload.warranty_type,
+          payload.status,
+          payload.condition,
+          payload.notes
+        ]
+      );
+      const newId = insertedAsset.rows[0].id;
+
+      let trackingCode = customTrackingCode;
+      if (!trackingCode) {
+        await client.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`sn-i-${categoryTag}`]);
+        const seqRes = await client.query(
+          `SELECT COALESCE(MAX(CAST(SUBSTRING(tracking_code FROM '([0-9]+)$') AS INT)), 0) + 1 AS next_seq
+           FROM assets
+           WHERE tracking_code LIKE $1 AND id <> $2`,
+          [`SN-I-${categoryTag}-%`, newId]
+        );
+        const nextSeq = Number(seqRes.rows[0]?.next_seq || 1);
+        trackingCode = `SN-I-${categoryTag}-${String(nextSeq).padStart(4, '0')}`;
+      }
+
+      result = await client.query(
+        `UPDATE assets
+         SET tracking_code = $2
+         WHERE id = $1
+         RETURNING *`,
+        [newId, trackingCode]
+      );
+      await client.query('COMMIT');
+    } catch (txErr) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw txErr;
+    } finally {
+      client.release();
+    }
 
     await syncAssetWarranty(pool, result.rows[0].id, payload);
 
-    if (payload.office_id || payload.desk_id) {
+    if (payload.office_id || payload.desk_id || payload.assigned_user_id) {
+      let resolvedToUserId = payload.assigned_user_id;
+      if (!resolvedToUserId && payload.desk_id) {
+        const dRes = await pool.query(`SELECT assigned_user_id FROM asset_desks WHERE id = $1`, [payload.desk_id]);
+        resolvedToUserId = dRes.rows[0]?.assigned_user_id || null;
+      }
       await pool.query(
-        `INSERT INTO asset_movements (asset_id, to_office_id, to_desk_id, moved_by, reason)
-         VALUES ($1, $2, $3, $4, $5)`,
-        [result.rows[0].id, payload.office_id, payload.desk_id, auditUserId, 'Initial assignment']
+        `INSERT INTO asset_movements (asset_id, to_office_id, to_desk_id, to_user_id, moved_by, reason)
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+        [result.rows[0].id, payload.office_id, payload.desk_id, resolvedToUserId, auditUserId, 'Initial assignment']
       );
     }
 
@@ -915,46 +1080,66 @@ const updateAsset = async (req, res) => {
       return res.status(400).json({ message: 'purchase_price cannot be negative' });
     }
 
+    const nextOfficeId = req.body?.office_id !== undefined ? (req.body.office_id ? parseNum(req.body.office_id, null) : null) : current.office_id;
+    const nextDeskId = req.body?.desk_id !== undefined ? (req.body.desk_id ? parseNum(req.body.desk_id, null) : null) : current.desk_id;
+    const nextAssignedUserId = req.body?.assigned_user_id !== undefined ? (req.body.assigned_user_id ? parseNum(req.body.assigned_user_id, null) : null) : current.assigned_user_id;
+
+    // Enforce single-desk lock: an asset assigned to one desk cannot jump to another desk until released to stock
+    if (current.desk_id && nextDeskId && Number(current.desk_id) !== Number(nextDeskId)) {
+      return res.status(400).json({
+        message: 'This product is currently assigned to a desk and cannot be assigned to another desk. Release it back to In Stock first.',
+      });
+    }
+
+    const releasedFromDesk = Boolean(current.desk_id && !nextDeskId);
+    const effectiveAssignedUserId = releasedFromDesk ? null : nextAssignedUserId;
+    const requestedStatus = req.body?.status ? normalizeText(req.body.status) : null;
+    const effectiveStatus = releasedFromDesk && (!requestedStatus || requestedStatus === 'active' || requestedStatus === 'assigned' || requestedStatus === 'in_use')
+      ? 'in_stock'
+      : requestedStatus;
+
     const result = await pool.query(
       `UPDATE assets SET
         asset_tag = COALESCE($1, asset_tag),
         asset_name = COALESCE($2, asset_name),
         category_id = COALESCE($3, category_id),
         vendor_id = COALESCE($4, vendor_id),
-        office_id = COALESCE($5, office_id),
-        desk_id = COALESCE($6, desk_id),
-        assigned_user_id = COALESCE($7, assigned_user_id),
+        office_id = $5,
+        desk_id = $6,
+        assigned_user_id = $7,
         brand = COALESCE($8, brand),
         model = COALESCE($9, model),
         serial_number = COALESCE($10, serial_number),
-        purchase_date = COALESCE($11, purchase_date),
-        purchase_price = COALESCE($12, purchase_price),
-        warranty_start_date = COALESCE($13, warranty_start_date),
-        warranty_end_date = COALESCE($14, warranty_end_date),
-        warranty_type = COALESCE($15, warranty_type),
-        status = COALESCE($16, status),
-        condition = COALESCE($17, condition),
-        notes = COALESCE($18, notes),
+        imei_number = COALESCE($11, imei_number),
+        purchase_date = COALESCE($12, purchase_date),
+        purchase_price = COALESCE($13, purchase_price),
+        warranty_start_date = COALESCE($14, warranty_start_date),
+        warranty_end_date = COALESCE($15, warranty_end_date),
+        warranty_type = COALESCE($16, warranty_type),
+        status = COALESCE($17, status),
+        condition = COALESCE($18, condition),
+        notes = COALESCE($19, notes),
         updated_at = NOW()
-       WHERE id = $19
+       WHERE id = $20
        RETURNING *`,
       [
         req.body?.asset_tag ? normalizeText(req.body.asset_tag) : null,
         req.body?.asset_name ? normalizeText(req.body.asset_name) : null,
         req.body?.category_id ? parseNum(req.body.category_id, null) : null,
         req.body?.vendor_id ? parseNum(req.body.vendor_id, null) : null,
-        req.body?.office_id ? parseNum(req.body.office_id, null) : null,
-        req.body?.desk_id ? parseNum(req.body.desk_id, null) : null,
-        req.body?.assigned_user_id ? parseNum(req.body.assigned_user_id, null) : null,
+        nextOfficeId,
+        nextDeskId,
+        effectiveAssignedUserId,
         req.body?.brand ? normalizeText(req.body.brand) : null,
         req.body?.model ? normalizeText(req.body.model) : null,
         req.body?.serial_number ? normalizeText(req.body.serial_number) : null,
+        req.body?.imei_number !== undefined ? (normalizeText(req.body.imei_number) || null) : null,
         req.body?.purchase_date ? normalizeText(req.body.purchase_date) : null,
         req.body?.purchase_price !== undefined ? parseNum(req.body.purchase_price, null) : null,
         req.body?.warranty_start_date ? normalizeText(req.body.warranty_start_date) : null,
         req.body?.warranty_end_date ? normalizeText(req.body.warranty_end_date) : null,
         req.body?.warranty_type ? normalizeText(req.body.warranty_type) : null,
-        req.body?.status ? normalizeText(req.body.status) : null,
+        effectiveStatus,
         req.body?.condition ? normalizeText(req.body.condition) : null,
         req.body?.notes ? normalizeText(req.body.notes) : null,
         assetId
@@ -962,6 +1147,26 @@ const updateAsset = async (req, res) => {
     );
 
     if (!result.rows.length) return res.status(404).json({ message: 'Asset not found' });
+
+    const locationOrUserChanged =
+      String(current.office_id || '') !== String(nextOfficeId || '') ||
+      String(current.desk_id || '') !== String(nextDeskId || '') ||
+      String(current.assigned_user_id || '') !== String(nextAssignedUserId || '');
+    if (locationOrUserChanged) {
+      const auditUserId = await resolveAuditUserId(req.user?.id);
+      let resolvedToUserId = nextAssignedUserId;
+      if (!resolvedToUserId && nextDeskId) {
+        const dRes = await pool.query(`SELECT assigned_user_id FROM asset_desks WHERE id = $1`, [nextDeskId]);
+        resolvedToUserId = dRes.rows[0]?.assigned_user_id || null;
+      }
+      const reason = (!nextDeskId && !nextAssignedUserId) ? 'Returned to Store' : 'Asset reassigned / updated';
+      await pool.query(
+        `INSERT INTO asset_movements (
+          asset_id, from_office_id, from_desk_id, to_office_id, to_desk_id, from_user_id, to_user_id, moved_by, reason
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+        [assetId, current.office_id, current.desk_id, nextOfficeId, nextDeskId, current.assigned_user_id, resolvedToUserId, auditUserId, reason]
+      );
+    }
 
     await syncAssetWarranty(pool, assetId, {
       vendor_id: req.body?.vendor_id ? parseNum(req.body.vendor_id, null) : current.vendor_id,
@@ -1012,12 +1217,13 @@ const moveAsset = async (req, res) => {
     const assetId = parseNum(req.params.id, 0);
     const toOfficeId = req.body?.to_office_id ? parseNum(req.body.to_office_id, null) : null;
     const toDeskId = req.body?.to_desk_id ? parseNum(req.body.to_desk_id, null) : null;
+    const reqAssignedUserId = req.body?.assigned_user_id !== undefined ? (req.body.assigned_user_id ? parseNum(req.body.assigned_user_id, null) : null) : undefined;
     const reason = normalizeText(req.body?.reason) || null;
     if (!assetId) return res.status(400).json({ message: 'Invalid asset id' });
 
     await client.query('BEGIN');
     const assetResult = await client.query(
-      `SELECT id, office_id, desk_id
+      `SELECT id, office_id, desk_id, assigned_user_id
        FROM assets
        WHERE id = $1
        FOR UPDATE`,
@@ -1029,19 +1235,32 @@ const moveAsset = async (req, res) => {
     }
 
     const current = assetResult.rows[0];
+    if (current.desk_id && toDeskId && Number(current.desk_id) !== Number(toDeskId)) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({
+        message: 'This product is currently assigned to a desk and cannot be moved directly to another desk. Release it back to In Stock first.',
+      });
+    }
+    let toUserId = reqAssignedUserId !== undefined ? reqAssignedUserId : null;
+    if (toUserId === null && toDeskId) {
+      const dRes = await client.query(`SELECT assigned_user_id FROM asset_desks WHERE id = $1`, [toDeskId]);
+      toUserId = dRes.rows[0]?.assigned_user_id || null;
+    }
+
+    const nextStatus = (!toDeskId && !toUserId) ? 'in_stock' : 'active';
     const updated = await client.query(
       `UPDATE assets
-       SET office_id = $1, desk_id = $2, updated_at = NOW()
-       WHERE id = $3
+       SET office_id = $1, desk_id = $2, assigned_user_id = $3, status = $4, updated_at = NOW()
+       WHERE id = $5
        RETURNING *`,
-      [toOfficeId, toDeskId, assetId]
+      [toOfficeId, toDeskId, toUserId, nextStatus, assetId]
     );
 
     await client.query(
       `INSERT INTO asset_movements (
-        asset_id, from_office_id, from_desk_id, to_office_id, to_desk_id, moved_by, reason
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-      [assetId, current.office_id, current.desk_id, toOfficeId, toDeskId, auditUserId, reason]
+        asset_id, from_office_id, from_desk_id, to_office_id, to_desk_id, from_user_id, to_user_id, moved_by, reason
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+      [assetId, current.office_id, current.desk_id, toOfficeId, toDeskId, current.assigned_user_id, toUserId, auditUserId, reason]
     );
 
     await client.query('COMMIT');
@@ -1050,6 +1269,269 @@ const moveAsset = async (req, res) => {
     await client.query('ROLLBACK');
     console.error('moveAsset:', error);
     res.status(500).json({ message: 'Failed to move asset' });
+  } finally {
+    client.release();
+  }
+};
+
+const assignAssetsToDesk = async (req, res) => {
+  const client = await pool.connect();
+  try {
+    await ensureAssetSchema();
+    if (!requireAssetAccess(req, res, 'manage')) return;
+    const auditUserId = await resolveAuditUserId(req.user?.id, client);
+
+    const deskId = parseNum(req.params.id, 0);
+    if (!deskId) return res.status(400).json({ message: 'Valid desk id is required' });
+
+    const assetIds = Array.isArray(req.body?.asset_ids)
+      ? req.body.asset_ids.map((v) => parseNum(v, 0)).filter((v) => v > 0)
+      : [];
+    const itAssignments = Array.isArray(req.body?.it_product_assignments)
+      ? req.body.it_product_assignments
+          .map((item) => ({
+            it_product_id: parseNum(item?.it_product_id, 0),
+            quantity: Math.max(0, parseInt(item?.quantity, 10) || 0),
+          }))
+          .filter((item) => item.it_product_id > 0 && item.quantity > 0)
+      : [];
+    const reason = normalizeText(req.body?.reason) || 'Assigned to Desk';
+
+    if (assetIds.length === 0 && itAssignments.length === 0) {
+      return res.status(400).json({ message: 'Select at least one free stock product or asset to assign.' });
+    }
+
+    await client.query('BEGIN');
+
+    const deskRes = await client.query(
+      `SELECT id, office_id, desk_no, assigned_user_id FROM asset_desks WHERE id = $1`,
+      [deskId]
+    );
+    if (!deskRes.rows.length) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ message: 'Desk not found' });
+    }
+    const desk = deskRes.rows[0];
+    const assignedAssets = [];
+
+    // 1. Bulk-assign existing free (in_stock) assets
+    for (const assetId of assetIds) {
+      const aRes = await client.query(
+        `SELECT id, asset_name, asset_tag, office_id, desk_id, assigned_user_id, status FROM assets WHERE id = $1 FOR UPDATE`,
+        [assetId]
+      );
+      if (!aRes.rows.length) {
+        await client.query('ROLLBACK');
+        return res.status(404).json({ message: `Asset #${assetId} not found.` });
+      }
+      const prev = aRes.rows[0];
+      if (prev.desk_id || prev.assigned_user_id || String(prev.status || '').toLowerCase() !== 'in_stock') {
+        await client.query('ROLLBACK');
+        return res.status(400).json({
+          message: `Asset "${prev.asset_name}" (${prev.asset_tag}) is already booked or not free in stock.`,
+        });
+      }
+
+      const upd = await client.query(
+        `UPDATE assets
+         SET office_id = $1, desk_id = $2, assigned_user_id = $3, status = 'active', updated_at = NOW()
+         WHERE id = $4
+         RETURNING *`,
+        [desk.office_id, desk.id, desk.assigned_user_id || null, assetId]
+      );
+      assignedAssets.push(upd.rows[0]);
+
+      await client.query(
+        `INSERT INTO asset_movements (
+          asset_id, from_office_id, from_desk_id, to_office_id, to_desk_id, from_user_id, to_user_id, moved_by, reason
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+        [
+          assetId,
+          prev.office_id,
+          prev.desk_id,
+          desk.office_id,
+          desk.id,
+          prev.assigned_user_id,
+          desk.assigned_user_id || null,
+          auditUserId,
+          reason,
+        ]
+      );
+    }
+
+    // 2. Allocate from IT Asset catalog (it_products) and create desk asset units
+    for (const entry of itAssignments) {
+      const prodRes = await client.query(
+        `SELECT * FROM public.it_products WHERE id = $1 FOR UPDATE`,
+        [entry.it_product_id]
+      );
+      if (!prodRes.rows.length) {
+        await client.query('ROLLBACK');
+        return res.status(404).json({ message: `IT Product #${entry.it_product_id} not found.` });
+      }
+      const prod = prodRes.rows[0];
+      if (Number(prod.quantity) < entry.quantity) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({
+          message: `Insufficient stock for "${prod.name}". Available: ${prod.quantity}, requested: ${entry.quantity}.`,
+        });
+      }
+
+      // Resolve or create matching category & vendor in Asset Management
+      let categoryId = null;
+      if (prod.category) {
+        const catSlug = normalizeSlug(prod.category);
+        if (catSlug) {
+          const catIns = await client.query(
+            `INSERT INTO asset_categories (name, slug)
+             VALUES ($1, $2)
+             ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name
+             RETURNING id`,
+            [prod.category, catSlug]
+          );
+          categoryId = catIns.rows[0]?.id || null;
+        }
+      }
+
+      let vendorId = null;
+      if (prod.vendor) {
+        const venIns = await client.query(
+          `INSERT INTO asset_vendors (name)
+           VALUES ($1)
+           ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name
+           RETURNING id`,
+          [prod.vendor]
+        );
+        vendorId = venIns.rows[0]?.id || null;
+      }
+
+      const nextQty = Number(prod.quantity) - entry.quantity;
+      const nextStatus = nextQty === 0 ? 'out_of_stock' : prod.status;
+      await client.query(
+        `UPDATE public.it_products
+         SET quantity = $1, status = $2, updated_by = $3, updated_at = NOW()
+         WHERE id = $4`,
+        [nextQty, nextStatus, auditUserId, prod.id]
+      );
+
+      const catTagRes = await client.query(
+        `SELECT tag FROM public.it_product_categories WHERE LOWER(TRIM(name)) = LOWER(TRIM($1)) LIMIT 1`,
+        [prod.category || '']
+      );
+      const categoryTag = String(catTagRes.rows[0]?.tag || '').trim().toUpperCase()
+        || String(prod.category || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 3).toUpperCase()
+        || 'GEN';
+
+      for (let i = 0; i < entry.quantity; i += 1) {
+        const suffix = `${Date.now().toString(36).toUpperCase()}${i + 1}`;
+        const tag = `${prod.product_code || `ITP-${prod.id}`}-D${desk.desk_no}-${suffix}`.slice(0, 80);
+        const insertedAsset = await client.query(
+          `INSERT INTO assets (
+            asset_tag, asset_name, category_id, vendor_id, office_id, desk_id, assigned_user_id,
+            brand, model, imei_number, purchase_date, purchase_price, status, condition, notes
+          ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'active','good',$13)
+          RETURNING id`,
+          [
+            tag,
+            prod.name,
+            categoryId,
+            vendorId,
+            desk.office_id,
+            desk.id,
+            desk.assigned_user_id || null,
+            prod.brand || null,
+            prod.model || null,
+            prod.imei_number || null,
+            prod.purchase_date || null,
+            Number(prod.unit_price || 0),
+            prod.specifications || prod.notes || null,
+          ]
+        );
+        // Per-category sequence: each tag (PC, FAN, MOB, ...) counts independently.
+        // Advisory lock serializes concurrent assignments for the same tag.
+        await client.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`sn-i-${categoryTag}`]);
+        const seqRes = await client.query(
+          `SELECT COALESCE(MAX(CAST(SUBSTRING(tracking_code FROM '([0-9]+)$') AS INT)), 0) + 1 AS next_seq
+           FROM assets
+           WHERE tracking_code LIKE $1`,
+          [`SN-I-${categoryTag}-%`]
+        );
+        const nextSeq = Number(seqRes.rows[0]?.next_seq || 1);
+        const createdAsset = await client.query(
+          `UPDATE assets
+           SET tracking_code = $2
+           WHERE id = $1
+           RETURNING *`,
+          [insertedAsset.rows[0].id, `SN-I-${categoryTag}-${String(nextSeq).padStart(4, '0')}`]
+        );
+        const newAsset = createdAsset.rows[0];
+        assignedAssets.push(newAsset);
+
+        // If IT Product carries structured pc_specs, populate asset_components automatically
+        if (prod.pc_specs && typeof prod.pc_specs === 'object') {
+          const specMap = [
+            ['processor', 'Processor'],
+            ['motherboard', 'Motherboard'],
+            ['ram', 'RAM'],
+            ['ssd', 'SSD'],
+            ['hdd', 'HDD'],
+            ['power_supply', 'Power Supply (PSU)'],
+            ['gpu', 'Graphics Card (GPU)'],
+            ['casing', 'Casing'],
+            ['cooler', 'CPU Cooler'],
+            ['os', 'Operating System'],
+          ];
+          for (const [k, label] of specMap) {
+            const val = normalizeText(prod.pc_specs[k]);
+            if (val) {
+              await client.query(
+                `INSERT INTO asset_components (asset_id, component_type, component_name, status)
+                 VALUES ($1, $2, $3, 'active')`,
+                [newAsset.id, label, val]
+              );
+            }
+          }
+          if (Array.isArray(prod.pc_specs.custom_parts)) {
+            for (const part of prod.pc_specs.custom_parts) {
+              const pLabel = normalizeText(part?.label);
+              const pVal = normalizeText(part?.value);
+              if (pLabel && pVal) {
+                await client.query(
+                  `INSERT INTO asset_components (asset_id, component_type, component_name, status)
+                   VALUES ($1, $2, $3, 'active')`,
+                  [newAsset.id, pLabel.slice(0, 60), pVal.slice(0, 160)]
+                );
+              }
+            }
+          }
+        }
+
+        await client.query(
+          `INSERT INTO asset_movements (
+            asset_id, to_office_id, to_desk_id, to_user_id, moved_by, reason
+          ) VALUES ($1, $2, $3, $4, $5, $6)`,
+          [
+            newAsset.id,
+            desk.office_id,
+            desk.id,
+            desk.assigned_user_id || null,
+            auditUserId,
+            `${reason} (from IT Asset ${prod.product_code || prod.name})`,
+          ]
+        );
+      }
+    }
+
+    await client.query('COMMIT');
+    res.json({
+      success: true,
+      assigned_count: assignedAssets.length,
+      assets: assignedAssets,
+    });
+  } catch (error) {
+    await client.query('ROLLBACK');
+    console.error('assignAssetsToDesk:', error);
+    res.status(500).json({ message: 'Failed to assign assets to desk' });
   } finally {
     client.release();
   }
@@ -1883,18 +2365,37 @@ const listMovements = async (req, res) => {
       `SELECT
         m.*,
         a.asset_tag,
+        a.tracking_code,
         a.asset_name,
+        a.brand,
+        a.model,
+        a.serial_number,
+        a.imei_number,
+        c.name AS category_name,
         fo.name AS from_office_name,
         fd.desk_no AS from_desk_no,
+        fd.desk_code AS from_desk_code,
+        fd.desk_label AS from_desk_label,
+        COALESCE(fu.full_name, fdu.full_name) AS from_employee_name,
         toff.name AS to_office_name,
         td.desk_no AS to_desk_no,
+        td.desk_code AS to_desk_code,
+        td.desk_label AS to_desk_label,
+        COALESCE(tu.full_name, tdu.full_name, au.full_name) AS to_employee_name,
+        COALESCE(tu.designation, tdu.designation, au.designation) AS to_employee_designation,
         u.full_name AS moved_by_name
        FROM asset_movements m
        JOIN assets a ON a.id = m.asset_id
+       LEFT JOIN asset_categories c ON c.id = a.category_id
+       LEFT JOIN users au ON au.id = a.assigned_user_id
        LEFT JOIN asset_offices fo ON fo.id = m.from_office_id
        LEFT JOIN asset_desks fd ON fd.id = m.from_desk_id
+       LEFT JOIN users fu ON fu.id = m.from_user_id
+       LEFT JOIN users fdu ON fdu.id = fd.assigned_user_id
        LEFT JOIN asset_offices toff ON toff.id = m.to_office_id
        LEFT JOIN asset_desks td ON td.id = m.to_desk_id
+       LEFT JOIN users tu ON tu.id = m.to_user_id
+       LEFT JOIN users tdu ON tdu.id = td.assigned_user_id
        LEFT JOIN users u ON u.id = m.moved_by
        ${whereSql}
        ORDER BY m.moved_at DESC, m.id DESC
@@ -2160,6 +2661,611 @@ const createStockMovement = async (req, res) => {
   }
 };
 
+const UUID_TOKEN_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const extractTrackLookupValue = (raw) => {
+  const trimmed = normalizeText(raw);
+  if (!trimmed) return '';
+  if (/^https?:\/\//i.test(trimmed) || trimmed.includes('/asset-track/')) {
+    try {
+      const normalizedUrl = trimmed.startsWith('http') ? trimmed : `https://portal.local${trimmed.startsWith('/') ? '' : '/'}${trimmed}`;
+      const u = new URL(normalizedUrl);
+      const codeParam = normalizeText(u.searchParams.get('code'));
+      if (codeParam) return codeParam;
+      const idx = u.pathname.indexOf('/asset-track/');
+      if (idx >= 0) {
+        const seg = decodeURIComponent(u.pathname.slice(idx + '/asset-track/'.length).split('/')[0] || '').trim();
+        if (seg) return seg;
+      }
+    } catch {
+      const m = trimmed.match(/\/asset-track\/([^/?#]+)/i);
+      if (m?.[1]) return decodeURIComponent(m[1]).trim();
+    }
+  }
+  return trimmed;
+};
+
+const trackByCode = async (req, res) => {
+  try {
+    await ensureAssetSchema();
+    if (!requireAssetAccess(req, res, 'view')) return;
+
+    const code = extractTrackLookupValue(req.query?.code);
+    if (!code) {
+      return res.status(400).json({ message: 'Please enter or scan a Desk Code, Product Code, Asset Tag, Serial, or IMEI.' });
+    }
+
+    const isUuidLookup = UUID_TOKEN_RE.test(code);
+    const upperCode = code.toUpperCase();
+    const likePattern = `%${escapeLike(code)}%`;
+
+    const buildDeskTrackingPayload = async (deskRow) => {
+      const [assignedRes, movementsRes] = await Promise.all([
+        pool.query(
+          `SELECT
+            a.*,
+            c.name AS category_name,
+            v.name AS vendor_name,
+            COALESCE(component_stats.component_count, 0)::int AS component_count,
+            COALESCE(component_stats.components, '[]'::json) AS components
+           FROM assets a
+           LEFT JOIN asset_categories c ON c.id = a.category_id
+           LEFT JOIN asset_vendors v ON v.id = a.vendor_id
+           LEFT JOIN LATERAL (
+             SELECT
+               COUNT(*)::int AS component_count,
+               COALESCE(
+                 json_agg(
+                   json_build_object(
+                     'id', ac.id,
+                     'component_type', ac.component_type,
+                     'component_name', ac.component_name,
+                     'brand', ac.brand,
+                     'model', ac.model,
+                     'serial_number', ac.serial_number,
+                     'specification', ac.specification,
+                     'status', ac.status
+                   )
+                   ORDER BY ac.id ASC
+                 ),
+                 '[]'::json
+               ) AS components
+             FROM asset_components ac
+             WHERE ac.asset_id = a.id AND ac.status = 'active'
+           ) component_stats ON TRUE
+           WHERE a.desk_id = $1
+           ORDER BY a.id ASC`,
+          [deskRow.id]
+        ),
+        pool.query(
+          `SELECT
+            m.*,
+            a.asset_tag,
+            a.tracking_code,
+            a.asset_name,
+            fo.name AS from_office_name,
+            fd.desk_no AS from_desk_no,
+            fd.desk_code AS from_desk_code,
+            COALESCE(fu.full_name, fdu.full_name) AS from_employee_name,
+            toff.name AS to_office_name,
+            td.desk_no AS to_desk_no,
+            td.desk_code AS to_desk_code,
+            COALESCE(tu.full_name, tdu.full_name, au.full_name) AS to_employee_name,
+            u.full_name AS moved_by_name
+           FROM asset_movements m
+           JOIN assets a ON a.id = m.asset_id
+           LEFT JOIN users au ON au.id = a.assigned_user_id
+           LEFT JOIN asset_offices fo ON fo.id = m.from_office_id
+           LEFT JOIN asset_desks fd ON fd.id = m.from_desk_id
+           LEFT JOIN users fu ON fu.id = m.from_user_id
+           LEFT JOIN users fdu ON fdu.id = fd.assigned_user_id
+           LEFT JOIN asset_offices toff ON toff.id = m.to_office_id
+           LEFT JOIN asset_desks td ON td.id = m.to_desk_id
+           LEFT JOIN users tu ON tu.id = m.to_user_id
+           LEFT JOIN users tdu ON tdu.id = td.assigned_user_id
+           LEFT JOIN users u ON u.id = m.moved_by
+           WHERE m.to_desk_id = $1 OR m.from_desk_id = $1
+           ORDER BY m.moved_at DESC, m.id DESC
+           LIMIT 30`,
+          [deskRow.id]
+        ),
+      ]);
+
+      return res.json({
+        match_type: 'desk',
+        code: deskRow.desk_code,
+        desk: deskRow,
+        assigned_assets: assignedRes.rows,
+        movements: movementsRes.rows,
+      });
+    };
+
+    const buildAssetTrackingPayload = async (assetRow) => {
+      const movementsRes = await pool.query(
+        `SELECT
+          m.*,
+          a.asset_tag,
+          a.tracking_code,
+          a.asset_name,
+          fo.name AS from_office_name,
+          fd.desk_no AS from_desk_no,
+          fd.desk_code AS from_desk_code,
+          COALESCE(fu.full_name, fdu.full_name) AS from_employee_name,
+          toff.name AS to_office_name,
+          td.desk_no AS to_desk_no,
+          td.desk_code AS to_desk_code,
+          COALESCE(tu.full_name, tdu.full_name, au.full_name) AS to_employee_name,
+          u.full_name AS moved_by_name
+         FROM asset_movements m
+         JOIN assets a ON a.id = m.asset_id
+         LEFT JOIN users au ON au.id = a.assigned_user_id
+         LEFT JOIN asset_offices fo ON fo.id = m.from_office_id
+         LEFT JOIN asset_desks fd ON fd.id = m.from_desk_id
+         LEFT JOIN users fu ON fu.id = m.from_user_id
+         LEFT JOIN users fdu ON fdu.id = fd.assigned_user_id
+         LEFT JOIN asset_offices toff ON toff.id = m.to_office_id
+         LEFT JOIN asset_desks td ON td.id = m.to_desk_id
+         LEFT JOIN users tu ON tu.id = m.to_user_id
+         LEFT JOIN users tdu ON tdu.id = td.assigned_user_id
+         LEFT JOIN users u ON u.id = m.moved_by
+         WHERE m.asset_id = $1
+         ORDER BY m.moved_at DESC, m.id DESC
+         LIMIT 30`,
+        [assetRow.id]
+      );
+
+      const isFree =
+        !assetRow.desk_id &&
+        !assetRow.assigned_user_id &&
+        String(assetRow.status || '').toLowerCase() === 'in_stock';
+
+      return res.json({
+        match_type: 'asset',
+        code: assetRow.tracking_code || assetRow.asset_tag,
+        availability: isFree ? 'in_stock' : 'booked',
+        asset: assetRow,
+        movements: movementsRes.rows,
+      });
+    };
+
+    const fetchDeskByExactOrLike = async (isExact) => {
+      const sqlWhere = isExact
+        ? (isUuidLookup
+            ? `d.public_id::TEXT = $1`
+            : `UPPER(COALESCE(d.desk_code, '')) = $1 OR UPPER('DESK ' || d.desk_no) = $1`)
+        : `COALESCE(d.desk_code, '') ILIKE $1 ESCAPE '\\' OR COALESCE(d.desk_label, '') ILIKE $1 ESCAPE '\\'`;
+      const result = await pool.query(
+        `SELECT
+          d.*,
+          o.name AS office_name,
+          o.code AS office_code,
+          u.full_name AS assigned_user_name,
+          u.email AS assigned_user_email,
+          u.phone AS assigned_user_phone,
+          u.profile_pic AS assigned_user_photo,
+          u.employee_id AS assigned_user_employee_id,
+          u.designation AS assigned_user_designation,
+          u.department AS assigned_user_department
+         FROM asset_desks d
+         JOIN asset_offices o ON o.id = d.office_id
+         LEFT JOIN users u ON u.id = d.assigned_user_id
+         WHERE ${sqlWhere}
+         ORDER BY o.sort_order ASC, d.id ASC
+         LIMIT 1`,
+        [isExact ? (isUuidLookup ? code.toLowerCase() : upperCode) : likePattern]
+      );
+      return result.rows[0] || null;
+    };
+
+    const fetchAssetByExactOrLike = async (isExact) => {
+      const sqlWhere = isExact
+        ? (isUuidLookup
+            ? `a.public_id::TEXT = $1`
+            : `UPPER(COALESCE(a.tracking_code, '')) = $1
+               OR UPPER(a.asset_tag) = $1
+               OR UPPER(COALESCE(a.serial_number, '')) = $1
+               OR UPPER(COALESCE(a.imei_number, '')) = $1`)
+        : `COALESCE(a.tracking_code, '') ILIKE $1 ESCAPE '\\'
+           OR a.asset_tag ILIKE $1 ESCAPE '\\'
+           OR COALESCE(a.serial_number, '') ILIKE $1 ESCAPE '\\'
+           OR COALESCE(a.imei_number, '') ILIKE $1 ESCAPE '\\'`;
+      const result = await pool.query(
+        `SELECT
+          a.*,
+          o.name AS office_name,
+          o.code AS office_code,
+          d.desk_no,
+          d.desk_code,
+          d.public_id AS desk_public_id,
+          d.desk_label,
+          d.official_email AS desk_official_email,
+          d.floor_label AS desk_floor_label,
+          d.assigned_user_id AS desk_occupant_id,
+          du.full_name AS desk_occupant_name,
+          du.designation AS desk_occupant_designation,
+          du.department AS desk_occupant_department,
+          du.phone AS desk_occupant_phone,
+          du.email AS desk_occupant_email,
+          du.profile_pic AS desk_occupant_photo,
+          du.employee_id AS desk_occupant_employee_id,
+          au.full_name AS assigned_user_name,
+          au.designation AS assigned_user_designation,
+          au.department AS assigned_user_department,
+          au.email AS assigned_user_email,
+          au.phone AS assigned_user_phone,
+          au.profile_pic AS assigned_user_photo,
+          au.employee_id AS assigned_user_employee_id,
+          c.name AS category_name,
+          v.name AS vendor_name,
+          COALESCE(component_stats.component_count, 0)::int AS component_count,
+          COALESCE(component_stats.components, '[]'::json) AS components
+         FROM assets a
+         LEFT JOIN asset_offices o ON o.id = a.office_id
+         LEFT JOIN asset_desks d ON d.id = a.desk_id
+         LEFT JOIN users du ON du.id = d.assigned_user_id
+         LEFT JOIN users au ON au.id = a.assigned_user_id
+         LEFT JOIN asset_categories c ON c.id = a.category_id
+         LEFT JOIN asset_vendors v ON v.id = a.vendor_id
+         LEFT JOIN LATERAL (
+           SELECT
+             COUNT(*)::int AS component_count,
+             COALESCE(
+               json_agg(
+                 json_build_object(
+                   'id', ac.id,
+                   'component_type', ac.component_type,
+                   'component_name', ac.component_name,
+                   'brand', ac.brand,
+                   'model', ac.model,
+                   'serial_number', ac.serial_number,
+                   'specification', ac.specification,
+                   'status', ac.status
+                 )
+                 ORDER BY ac.id ASC
+               ),
+               '[]'::json
+             ) AS components
+           FROM asset_components ac
+           WHERE ac.asset_id = a.id AND ac.status = 'active'
+         ) component_stats ON TRUE
+         WHERE ${sqlWhere}
+         ORDER BY a.id DESC
+         LIMIT 1`,
+        [isExact ? (isUuidLookup ? code.toLowerCase() : upperCode) : likePattern]
+      );
+      return result.rows[0] || null;
+    };
+
+    const fetchItProductByExactOrLike = async (isExact) => {
+      const reg = await pool.query(`SELECT to_regclass('public.it_products') AS tbl`);
+      if (!reg.rows[0]?.tbl) return null;
+
+      const sqlWhere = isExact
+        ? (isUuidLookup
+            ? `p.public_id::TEXT = $1`
+            : `UPPER(COALESCE(p.product_code, '')) = $1 OR UPPER(COALESCE(p.imei_number, '')) = $1`)
+        : `COALESCE(p.product_code, '') ILIKE $1 ESCAPE '\\' OR COALESCE(p.imei_number, '') ILIKE $1 ESCAPE '\\' OR p.name ILIKE $1 ESCAPE '\\'`;
+      const result = await pool.query(
+        `SELECT p.* FROM public.it_products p WHERE ${sqlWhere} ORDER BY p.id DESC LIMIT 1`,
+        [isExact ? (isUuidLookup ? code.toLowerCase() : upperCode) : likePattern]
+      );
+      return result.rows[0] || null;
+    };
+
+    const buildItProductPayload = async (prod) => {
+      const tagPrefix = `${escapeLike(prod.product_code || `ITP-${prod.id}`)}-%`;
+      const allocatedRes = await pool.query(
+        `SELECT
+          a.id,
+          a.tracking_code,
+          a.asset_tag,
+          a.asset_name,
+          a.status,
+          o.name AS office_name,
+          d.id AS desk_id,
+          d.desk_no,
+          d.desk_code,
+          COALESCE(au.full_name, du.full_name) AS employee_name
+         FROM assets a
+         LEFT JOIN asset_offices o ON o.id = a.office_id
+         LEFT JOIN asset_desks d ON d.id = a.desk_id
+         LEFT JOIN users au ON au.id = a.assigned_user_id
+         LEFT JOIN users du ON du.id = d.assigned_user_id
+         WHERE a.asset_tag ILIKE $1 ESCAPE '\\'
+         ORDER BY a.id DESC
+         LIMIT 50`,
+        [tagPrefix]
+      );
+
+      return res.json({
+        match_type: 'it_product',
+        code: prod.product_code,
+        it_product: prod,
+        allocated_assets: allocatedRes.rows,
+      });
+    };
+
+    // 1. Exact matches across Desk, Asset, and IT Asset SKU
+    const exactDesk = await fetchDeskByExactOrLike(true);
+    if (exactDesk) return await buildDeskTrackingPayload(exactDesk);
+
+    const exactAsset = await fetchAssetByExactOrLike(true);
+    if (exactAsset) return await buildAssetTrackingPayload(exactAsset);
+
+    const exactItProd = await fetchItProductByExactOrLike(true);
+    if (exactItProd) return await buildItProductPayload(exactItProd);
+
+    // 2. Partial match fallback
+    const partialDesk = await fetchDeskByExactOrLike(false);
+    if (partialDesk) return await buildDeskTrackingPayload(partialDesk);
+
+    const partialAsset = await fetchAssetByExactOrLike(false);
+    if (partialAsset) return await buildAssetTrackingPayload(partialAsset);
+
+    const partialItProd = await fetchItProductByExactOrLike(false);
+    if (partialItProd) return await buildItProductPayload(partialItProd);
+
+    return res.status(404).json({
+      message: `No Desk, Asset, or IT Product found matching code "${code}".`,
+    });
+  } catch (error) {
+    console.error('trackByCode:', error);
+    return res.status(500).json({ message: 'Failed to track code' });
+  }
+};
+
+// Public rate-limited verification endpoint keyed strictly by unguessable UUID public_id.
+// Excludes internal pricing, private emails, and sequential IDs to prevent enumeration.
+const trackPublicByToken = async (req, res) => {
+  try {
+    await ensureAssetSchema();
+    const token = normalizeText(req.params?.token).toLowerCase();
+    if (!UUID_TOKEN_RE.test(token)) {
+      return res.status(400).json({ message: 'Valid QR verification token is required.' });
+    }
+
+    res.setHeader('Cache-Control', 'private, max-age=30');
+
+    // 1. Check Desk by public_id
+    const deskRes = await pool.query(
+      `SELECT
+        d.id, d.public_id, d.desk_no, d.desk_code, d.desk_label, d.floor_label, d.official_email,
+        o.name AS office_name, o.code AS office_code,
+        u.full_name AS assigned_user_name,
+        u.designation AS assigned_user_designation,
+        u.department AS assigned_user_department,
+        u.phone AS assigned_user_phone,
+        u.email AS assigned_user_email,
+        u.profile_pic AS assigned_user_photo,
+        u.employee_id AS assigned_user_employee_id
+       FROM asset_desks d
+       JOIN asset_offices o ON o.id = d.office_id
+       LEFT JOIN users u ON u.id = d.assigned_user_id
+       WHERE d.public_id = $1
+       LIMIT 1`,
+      [token]
+    );
+
+    if (deskRes.rows.length) {
+      const desk = deskRes.rows[0];
+      const [assignedRes, movementsRes] = await Promise.all([
+        pool.query(
+          `SELECT
+            a.public_id, a.tracking_code, a.asset_tag, a.asset_name,
+            a.brand, a.model, a.serial_number, a.imei_number, a.status, a.condition,
+            c.name AS category_name,
+            COALESCE(component_stats.components, '[]'::json) AS components
+           FROM assets a
+           LEFT JOIN asset_categories c ON c.id = a.category_id
+           LEFT JOIN LATERAL (
+             SELECT COALESCE(
+               json_agg(
+                 json_build_object(
+                   'id', ac.id,
+                   'component_type', ac.component_type,
+                   'component_name', ac.component_name,
+                   'brand', ac.brand,
+                   'model', ac.model,
+                   'specification', ac.specification
+                 ) ORDER BY ac.id ASC
+               ),
+               '[]'::json
+             ) AS components
+             FROM asset_components ac
+             WHERE ac.asset_id = a.id AND ac.status = 'active'
+           ) component_stats ON TRUE
+           WHERE a.desk_id = $1
+           ORDER BY a.id ASC`,
+          [desk.id]
+        ),
+        pool.query(
+          `SELECT
+            m.id, m.moved_at, m.reason,
+            a.tracking_code, a.asset_tag, a.asset_name,
+            fo.name AS from_office_name, fd.desk_no AS from_desk_no, fd.desk_code AS from_desk_code,
+            toff.name AS to_office_name, td.desk_no AS to_desk_no, td.desk_code AS to_desk_code,
+            COALESCE(tu.full_name, tdu.full_name, au.full_name) AS to_employee_name
+           FROM asset_movements m
+           JOIN assets a ON a.id = m.asset_id
+           LEFT JOIN users au ON au.id = a.assigned_user_id
+           LEFT JOIN asset_offices fo ON fo.id = m.from_office_id
+           LEFT JOIN asset_desks fd ON fd.id = m.from_desk_id
+           LEFT JOIN asset_offices toff ON toff.id = m.to_office_id
+           LEFT JOIN asset_desks td ON td.id = m.to_desk_id
+           LEFT JOIN users tu ON tu.id = m.to_user_id
+           LEFT JOIN users tdu ON tdu.id = td.assigned_user_id
+           WHERE m.to_desk_id = $1 OR m.from_desk_id = $1
+           ORDER BY m.moved_at DESC, m.id DESC
+           LIMIT 20`,
+          [desk.id]
+        ),
+      ]);
+
+      return res.json({
+        is_public: true,
+        match_type: 'desk',
+        code: desk.desk_code,
+        desk: {
+          public_id: desk.public_id,
+          desk_no: desk.desk_no,
+          desk_code: desk.desk_code,
+          desk_label: desk.desk_label,
+          floor_label: desk.floor_label,
+          official_email: desk.official_email,
+          office_name: desk.office_name,
+          office_code: desk.office_code,
+          assigned_user_name: desk.assigned_user_name,
+          assigned_user_designation: desk.assigned_user_designation,
+          assigned_user_department: desk.assigned_user_department,
+          assigned_user_phone: desk.assigned_user_phone,
+          assigned_user_email: desk.assigned_user_email,
+          assigned_user_photo: desk.assigned_user_photo,
+          assigned_user_employee_id: desk.assigned_user_employee_id,
+        },
+        assigned_assets: assignedRes.rows,
+        movements: movementsRes.rows,
+      });
+    }
+
+    // 2. Check Asset by public_id
+    const assetRes = await pool.query(
+      `SELECT
+        a.id, a.public_id, a.tracking_code, a.asset_tag, a.asset_name,
+        a.brand, a.model, a.serial_number, a.imei_number, a.status, a.condition,
+        a.warranty_end_date, a.desk_id, a.assigned_user_id,
+        o.name AS office_name, o.code AS office_code,
+        d.public_id AS desk_public_id, d.desk_no, d.desk_code, d.desk_label, d.floor_label AS desk_floor_label,
+        d.official_email AS desk_official_email,
+        du.full_name AS desk_occupant_name, du.designation AS desk_occupant_designation,
+        du.department AS desk_occupant_department, du.phone AS desk_occupant_phone,
+        du.email AS desk_occupant_email, du.profile_pic AS desk_occupant_photo, du.employee_id AS desk_occupant_employee_id,
+        au.full_name AS assigned_user_name, au.designation AS assigned_user_designation,
+        au.department AS assigned_user_department, au.phone AS assigned_user_phone,
+        au.email AS assigned_user_email, au.profile_pic AS assigned_user_photo, au.employee_id AS assigned_user_employee_id,
+        c.name AS category_name,
+        COALESCE(component_stats.components, '[]'::json) AS components
+       FROM assets a
+       LEFT JOIN asset_offices o ON o.id = a.office_id
+       LEFT JOIN asset_desks d ON d.id = a.desk_id
+       LEFT JOIN users du ON du.id = d.assigned_user_id
+       LEFT JOIN users au ON au.id = a.assigned_user_id
+       LEFT JOIN asset_categories c ON c.id = a.category_id
+       LEFT JOIN LATERAL (
+         SELECT COALESCE(
+           json_agg(
+             json_build_object(
+               'id', ac.id,
+               'component_type', ac.component_type,
+               'component_name', ac.component_name,
+               'brand', ac.brand,
+               'model', ac.model,
+               'specification', ac.specification
+             ) ORDER BY ac.id ASC
+           ),
+           '[]'::json
+         ) AS components
+         FROM asset_components ac
+         WHERE ac.asset_id = a.id AND ac.status = 'active'
+       ) component_stats ON TRUE
+       WHERE a.public_id = $1
+       LIMIT 1`,
+      [token]
+    );
+
+    if (assetRes.rows.length) {
+      const asset = assetRes.rows[0];
+      const movementsRes = await pool.query(
+        `SELECT
+          m.id, m.moved_at, m.reason,
+          a.tracking_code, a.asset_tag, a.asset_name,
+          fo.name AS from_office_name, fd.desk_no AS from_desk_no, fd.desk_code AS from_desk_code,
+          toff.name AS to_office_name, td.desk_no AS to_desk_no, td.desk_code AS to_desk_code,
+          COALESCE(tu.full_name, tdu.full_name, au.full_name) AS to_employee_name
+         FROM asset_movements m
+         JOIN assets a ON a.id = m.asset_id
+         LEFT JOIN users au ON au.id = a.assigned_user_id
+         LEFT JOIN asset_offices fo ON fo.id = m.from_office_id
+         LEFT JOIN asset_desks fd ON fd.id = m.from_desk_id
+         LEFT JOIN asset_offices toff ON toff.id = m.to_office_id
+         LEFT JOIN asset_desks td ON td.id = m.to_desk_id
+         LEFT JOIN users tu ON tu.id = m.to_user_id
+         LEFT JOIN users tdu ON tdu.id = td.assigned_user_id
+         WHERE m.asset_id = $1
+         ORDER BY m.moved_at DESC, m.id DESC
+         LIMIT 20`,
+        [asset.id]
+      );
+
+      const isFree =
+        !asset.desk_id &&
+        !asset.assigned_user_id &&
+        String(asset.status || '').toLowerCase() === 'in_stock';
+
+      const safeAsset = { ...asset };
+      delete safeAsset.id;
+      delete safeAsset.desk_id;
+      delete safeAsset.assigned_user_id;
+
+      return res.json({
+        is_public: true,
+        match_type: 'asset',
+        code: asset.tracking_code || asset.asset_tag,
+        availability: isFree ? 'in_stock' : 'booked',
+        asset: safeAsset,
+        movements: movementsRes.rows,
+      });
+    }
+
+    // 3. Check IT Product Catalog by public_id
+    const reg = await pool.query(`SELECT to_regclass('public.it_products') AS tbl`);
+    if (reg.rows[0]?.tbl) {
+      const itRes = await pool.query(
+        `SELECT
+          p.public_id, p.product_code, p.name, p.category, p.brand, p.model,
+          p.imei_number, p.pc_specs, p.specifications, p.quantity, p.unit, p.status, p.warranty_months
+         FROM public.it_products p
+         WHERE p.public_id = $1
+         LIMIT 1`,
+        [token]
+      );
+      if (itRes.rows.length) {
+        const prod = itRes.rows[0];
+        const tagPrefix = `${escapeLike(prod.product_code || '')}-%`;
+        const allocatedRes = prod.product_code
+          ? await pool.query(
+              `SELECT
+                a.public_id, a.tracking_code, a.asset_tag, a.asset_name, a.status,
+                o.name AS office_name, d.public_id AS desk_public_id, d.desk_no, d.desk_code,
+                COALESCE(au.full_name, du.full_name) AS employee_name
+               FROM assets a
+               LEFT JOIN asset_offices o ON o.id = a.office_id
+               LEFT JOIN asset_desks d ON d.id = a.desk_id
+               LEFT JOIN users au ON au.id = a.assigned_user_id
+               LEFT JOIN users du ON du.id = d.assigned_user_id
+               WHERE a.asset_tag ILIKE $1 ESCAPE '\\'
+               ORDER BY a.id DESC
+               LIMIT 30`,
+              [tagPrefix]
+            )
+          : { rows: [] };
+
+        return res.json({
+          is_public: true,
+          match_type: 'it_product',
+          code: prod.product_code,
+          it_product: prod,
+          allocated_assets: allocatedRes.rows,
+        });
+      }
+    }
+
+    return res.status(404).json({ message: 'Scanned asset or desk record not found.' });
+  } catch (error) {
+    console.error('trackPublicByToken:', error);
+    return res.status(500).json({ message: 'Failed to load verification record.' });
+  }
+};
+
 module.exports = {
   ensureAssetSchema,
   getMasterData,
@@ -2174,6 +3280,9 @@ module.exports = {
   updateAsset,
   deleteAsset,
   moveAsset,
+  assignAssetsToDesk,
+  trackByCode,
+  trackPublicByToken,
   getAssetHistory,
   listAssetComponents,
   createAssetComponent,

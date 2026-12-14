@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const { getPublicEmployeeProfileByPublicId } = require('../controllers/publicController');
+const { trackPublicByToken } = require('../controllers/assetManagementController');
 
 // Simple in-memory rate limiter (no extra package needed)
 const profileRequests = new Map();
@@ -48,6 +49,7 @@ const cleanupTimer = setInterval(() => {
 if (typeof cleanupTimer.unref === 'function') cleanupTimer.unref();
 
 router.get('/employees/by-public-id/:public_id', publicRateLimiter, getPublicEmployeeProfileByPublicId);
+router.get('/assets/track/:token', publicRateLimiter, trackPublicByToken);
 // Sequential employee_id lookup disabled on public route to prevent directory enumeration.
 
 module.exports = router;

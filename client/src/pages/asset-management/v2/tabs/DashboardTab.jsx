@@ -33,16 +33,15 @@ const DashboardTab = ({ setActiveTab }) => {
     <div className="asset-management-v2">
       <div className="row g-3 mb-4">
         {statCards.map((stat, i) => (
-          <div key={i} className="col-md-3">
+          <div key={i} className="col-sm-6 col-md-3">
             <div className="card metric-card h-100">
-              <div className="card-body d-flex align-items-center gap-3">
-                <div className={`bg-${stat.color}-subtle text-${stat.color} rounded-3 p-3`}>
-                  <i className={`fa-solid ${stat.icon} fa-1.5x`} />
+              <div className="card-body d-flex align-items-center gap-3 py-3">
+                <div className={`metric-icon-box bg-${stat.color}-subtle text-${stat.color}`}>
+                  <i className={`fa-solid ${stat.icon}`} />
                 </div>
                 <div>
-                  <div className="metric-value fw-bold">{stat.value}</div>
+                  <div className="metric-value fs-4 fw-bold">{stat.value}</div>
                   <div className="metric-label text-muted small">{stat.label}</div>
-                  <div className="metric-hint text-muted small">{stat.hint}</div>
                 </div>
               </div>
             </div>

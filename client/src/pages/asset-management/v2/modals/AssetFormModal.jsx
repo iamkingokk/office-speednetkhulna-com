@@ -8,6 +8,7 @@ const CATEGORY_PREFIXES = {
   'switch': 'SW',
   'printer': 'PRN',
   'accessory': 'ACC',
+  'mobile': 'MOB',
 };
 
 const MAX_LENGTHS = {
@@ -16,10 +17,13 @@ const MAX_LENGTHS = {
   brand: 120,
   model: 160,
   serial_number: 160,
+  imei_number: 120,
   warranty_type: 60,
 };
 
-const SearchableSelect = ({ options, value, onChange, placeholder, labelKey, valueKey, idKey }) => {
+const isMobileCategoryName = (name) => /mobile|phone|smartphone|handset/i.test(String(name || ''));
+
+const SearchableSelect = ({ options, value, onChange, placeholder, labelKey, valueKey, idKey, disabled = false }) => {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
   const ref = useRef(null);
@@ -49,12 +53,13 @@ const SearchableSelect = ({ options, value, onChange, placeholder, labelKey, val
         type="text"
         className="form-control form-control-sm"
         value={open ? search : display}
-        onFocus={() => { setOpen(true); setSearch(''); }}
-        onChange={e => { setSearch(e.target.value); setOpen(true); }}
+        onFocus={() => { if (!disabled) { setOpen(true); setSearch(''); } }}
+        onChange={e => { if (!disabled) { setSearch(e.target.value); setOpen(true); } }}
         placeholder={placeholder}
         autoComplete="off"
+        disabled={disabled}
       />
-      {open && (
+      {open && !disabled && (
         <div className="searchable-select-dropdown">
           {filtered.length === 0 && (
             <div className="searchable-select-option text-muted">No matches</div>
@@ -86,6 +91,7 @@ const AssetFormModal = ({ asset, onClose, onSubmit, offices, categories, vendors
     brand: '',
     model: '',
     serial_number: '',
+    imei_number: '',
     purchase_date: '',
     purchase_price: '',
     warranty_start_date: '',
@@ -136,7 +142,8 @@ const AssetFormModal = ({ asset, onClose, onSubmit, offices, categories, vendors
         brand: asset.brand || '',
         model: asset.model || '',
         serial_number: asset.serial_number || '',
-        purchase_date: asset.purchase_date || '',
+        imei_number: asset.imei_number || '',
+        purchase_date: asset.purchase_date ? String(asset.purchase_date).slice(0, 10) : '',
         purchase_price: asset.purchase_price || '',
         warranty_start_date: asset.warranty_start_date || '',
         warranty_end_date: asset.warranty_end_date || '',
@@ -159,6 +166,7 @@ const AssetFormModal = ({ asset, onClose, onSubmit, offices, categories, vendors
         brand: '',
         model: '',
         serial_number: '',
+        imei_number: '',
         purchase_date: '',
         purchase_price: '',
         warranty_start_date: '',
@@ -259,6 +267,9 @@ const AssetFormModal = ({ asset, onClose, onSubmit, offices, categories, vendors
     if (form.serial_number && form.serial_number.length > MAX_LENGTHS.serial_number) {
       errs.serial_number = `Max ${MAX_LENGTHS.serial_number} characters`;
     }
+    if (form.imei_number && form.imei_number.length > MAX_LENGTHS.imei_number) {
+      errs.imei_number = `Max ${MAX_LENGTHS.imei_number} characters`;
+    }
     if (form.warranty_type && form.warranty_type.length > MAX_LENGTHS.warranty_type) {
       errs.warranty_type = `Max ${MAX_LENGTHS.warranty_type} characters`;
     }
@@ -303,7 +314,7 @@ const AssetFormModal = ({ asset, onClose, onSubmit, offices, categories, vendors
         const empty = {
           asset_tag: '', asset_name: '', category_id: '', vendor_id: '',
           office_id: '', desk_id: '', assigned_user_id: '',
-          brand: '', model: '', serial_number: '',
+          brand: '', model: '', serial_number: '', imei_number: '',
           purchase_date: '', purchase_price: '',
           warranty_start_date: '', warranty_end_date: '', warranty_type: '',
           status: 'in_stock', condition: 'good', notes: '',
@@ -321,6 +332,17 @@ const AssetFormModal = ({ asset, onClose, onSubmit, offices, categories, vendors
   };
 
   const showError = (field) => touched[field] && errors[field];
+  const isDeskLocked = Boolean(asset?.desk_id && String(form.desk_id || '') === String(asset.desk_id));
+
+  const handleReleaseToStockInForm = () => {
+    setForm(prev => ({
+      ...prev,
+      desk_id: '',
+      assigned_user_id: '',
+      status: 'in_stock',
+    }));
+    setAssignedFromDesk(false);
+  };
 
   return (
     <div className="modal-overlay" onClick={handleOverlayClick}>
@@ -412,18 +434,35 @@ const AssetFormModal = ({ asset, onClose, onSubmit, offices, categories, vendors
             </div>
 
             <div className="section-divider">
-              <div className="section-title">Location & Assignment</div>
+              <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                <div className="section-title mb-0">Location &amp; Assignment</div>
+                {isDeskLocked && (
+                  <div className="d-flex align-items-center gap-2">
+                    <span className="badge bg-info-subtle text-info-emphasis">
+                      <i className="fa-solid fa-lock me-1" /> Assigned to Desk — release to Stock first to move
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-outline-danger btn-sm py-0 px-2"
+                      onClick={handleReleaseToStockInForm}
+                      disabled={submitting}
+                    >
+                      Release to Stock
+                    </button>
+                  </div>
+                )}
+              </div>
               <div className="row g-3">
                 <div className="col-md-4">
                   <label className="form-label small text-muted">Office</label>
-                  <select className="form-select form-select-sm" value={form.office_id} onChange={e => handleChange('office_id', e.target.value)} disabled={submitting}>
+                  <select className="form-select form-select-sm" value={form.office_id} onChange={e => handleChange('office_id', e.target.value)} disabled={submitting || isDeskLocked}>
                     <option value="">Select</option>
                     {offices?.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}
                   </select>
                 </div>
                 <div className="col-md-4">
                   <label className="form-label small text-muted">Desk</label>
-                  <select className="form-select form-select-sm" value={form.desk_id} onChange={e => handleChange('desk_id', e.target.value)} disabled={submitting}>
+                  <select className="form-select form-select-sm" value={form.desk_id} onChange={e => handleChange('desk_id', e.target.value)} disabled={submitting || isDeskLocked}>
                     <option value="">Select</option>
                     {filteredDesks.map(d => {
                       const occupant = d.assigned_user_name || d.desk_label || '';
@@ -449,6 +488,7 @@ const AssetFormModal = ({ asset, onClose, onSubmit, offices, categories, vendors
                     labelKey="full_name"
                     valueKey="id"
                     idKey="id"
+                    disabled={submitting || isDeskLocked}
                   />
                 </div>
               </div>
@@ -496,6 +536,28 @@ const AssetFormModal = ({ asset, onClose, onSubmit, offices, categories, vendors
                   />
                   {showError('serial_number') && <div className="invalid-feedback d-block">{errors.serial_number}</div>}
                 </div>
+                {(() => {
+                  const selCat = (categories || []).find(c => String(c.id) === String(form.category_id));
+                  if (!isMobileCategoryName(selCat?.name) && !form.imei_number) return null;
+                  return (
+                    <div className="col-12">
+                      <label className="form-label small text-muted">
+                        <i className="fa-solid fa-mobile-screen-button text-primary me-1" />
+                        IMEI Number (Mobile)
+                      </label>
+                      <input
+                        type="text"
+                        className={`form-control form-control-sm ${showError('imei_number') ? 'is-invalid' : ''}`}
+                        value={form.imei_number}
+                        onChange={e => handleChange('imei_number', e.target.value)}
+                        placeholder="Enter IMEI 1 / IMEI 2 (e.g., 356938035643809)"
+                        maxLength={MAX_LENGTHS.imei_number}
+                        disabled={submitting}
+                      />
+                      {showError('imei_number') && <div className="invalid-feedback d-block">{errors.imei_number}</div>}
+                    </div>
+                  );
+                })()}
               </div>
             </div>
 

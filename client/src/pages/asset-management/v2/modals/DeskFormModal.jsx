@@ -4,6 +4,7 @@ const DeskFormModal = ({ desk, offices, users, onClose, onSubmit }) => {
   const [form, setForm] = useState({
     office_id: '',
     desk_no: '',
+    desk_code: '',
     desk_label: '',
     official_email: '',
     assigned_user_id: '',
@@ -24,6 +25,7 @@ const DeskFormModal = ({ desk, offices, users, onClose, onSubmit }) => {
       setForm({
         office_id: desk.office_id || '',
         desk_no: desk.desk_no || '',
+        desk_code: desk.desk_code || '',
         desk_label: desk.desk_label || '',
         official_email: desk.official_email || '',
         assigned_user_id: desk.assigned_user_id || '',
@@ -34,6 +36,7 @@ const DeskFormModal = ({ desk, offices, users, onClose, onSubmit }) => {
       setForm({
         office_id: '',
         desk_no: '',
+        desk_code: '',
         desk_label: '',
         official_email: '',
         assigned_user_id: '',
@@ -82,6 +85,11 @@ const DeskFormModal = ({ desk, offices, users, onClose, onSubmit }) => {
               <div className="col-12">
                 <label className="form-label small text-muted">Desk Number *</label>
                 <input type="text" className="form-control form-control-sm" value={form.desk_no} onChange={e => handleChange('desk_no', e.target.value)} placeholder="D001" required />
+              </div>
+              <div className="col-12">
+                <label className="form-label small text-muted">Desk Code</label>
+                <input type="text" className="form-control form-control-sm text-uppercase" value={form.desk_code} onChange={e => handleChange('desk_code', e.target.value.toUpperCase())} placeholder="SN-DSK-001 (auto if blank)" maxLength={60} />
+                <div className="form-text small">Leave blank to auto-generate. Must be unique.</div>
               </div>
               <div className="col-12">
                 <label className="form-label small text-muted">Desk Label</label>

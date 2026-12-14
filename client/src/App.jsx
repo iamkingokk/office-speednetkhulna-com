@@ -68,6 +68,8 @@ const SystemLogs = lazyWithRetry(() => import("./pages/SystemLogs"));
 const OfficeWorkTracker = lazyWithRetry(() => import("./pages/OfficeWorkTracker"));
 const RouteVisits = lazyWithRetry(() => import("./pages/RouteVisits"));
 const AssetManagementV2 = lazyWithRetry(() => import("./pages/AssetManagementV2"));
+const ItProducts = lazyWithRetry(() => import("./pages/ItProducts"));
+const VendorList = lazyWithRetry(() => import("./pages/VendorList"));
 const InternetRegistration = lazyWithRetry(() => import("./pages/InternetRegistration"));
 const FreeInternetIds = lazyWithRetry(() => import("./pages/FreeInternetIds"));
 const SupportTickets = lazyWithRetry(() => import("./pages/SupportTickets"));
@@ -80,6 +82,7 @@ const CreatePO = lazyWithRetry(() => import("./pages/CreatePO"));
 const ViewPOs = lazyWithRetry(() => import("./pages/ViewPOs"));
 const PartnerReport = lazyWithRetry(() => import("./pages/PartnerReport"));
 const EmployeePublicProfile = lazyWithRetry(() => import("./pages/EmployeePublicProfile"));
+const PublicAssetTrack = lazyWithRetry(() => import("./pages/PublicAssetTrack"));
 const AppointmentGenerator = lazyWithRetry(() => import("./pages/AppointmentGenerator"));
 const NocGenerator = lazyWithRetry(() => import("./pages/NocGenerator"));
 const TerminationGenerator = lazyWithRetry(() => import("./pages/TerminationGenerator"));
@@ -161,6 +164,8 @@ const routeComponentByKey = {
   RouteVisits,
   RouteVisitsRedirect,
   AssetManagementV2,
+  ItProducts,
+  VendorList,
   InternetRegistration,
   FreeInternetIds,
   SupportTickets,
@@ -241,6 +246,8 @@ function App() {
             <Route path="/logout" element={<Logout />} />
             <Route path="/employee/public/:public_id" element={<EmployeePublicProfile />} />
             <Route path="/employee/:employee_id" element={<EmployeePublicProfile />} />
+            <Route path="/asset-track" element={<PublicAssetTrack />} />
+            <Route path="/asset-track/:token" element={<PublicAssetTrack />} />
             <Route element={<PrivateRoute />}>
               <Route element={<Layout />}>
                 {protectedRouteConfig.map((r) => {

@@ -13,6 +13,8 @@ const {
   updateAsset,
   deleteAsset,
   moveAsset,
+  assignAssetsToDesk,
+  trackByCode,
   getAssetHistory,
   listAssetComponents,
   createAssetComponent,
@@ -65,9 +67,11 @@ router.post('/stock-movements', requirePermission('assets.manage'), createStockM
 router.post('/offices', requirePermission('assets.manage'), createOffice);
 router.post('/desks', requirePermission('assets.manage'), createDesk);
 router.put('/desks/:id', requirePermission('assets.manage'), updateDesk);
+router.post('/desks/:id/assign-assets', requirePermission('assets.manage'), assignAssetsToDesk);
 router.get('/desks/:id/history', requireAnyPermission(['assets.view', 'assets.manage']), getDeskHistory);
 router.post('/categories', requirePermission('assets.manage'), createCategory);
 router.post('/vendors', requirePermission('assets.manage'), createVendor);
+router.get('/track', requireAnyPermission(['assets.view', 'assets.manage']), trackByCode);
 
 router.get('/', requireAnyPermission(['assets.view', 'assets.manage']), listAssets);
 router.post('/', requirePermission('assets.manage'), createAsset);

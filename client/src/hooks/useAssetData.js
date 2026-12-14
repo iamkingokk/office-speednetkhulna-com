@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   getAssetSummary,
   getAssetReports,
@@ -22,6 +22,23 @@ import {
   getAssetDeskHistory,
 } from '../services/assetService';
 
+export const isAssetBooked = (asset) => {
+  if (!asset) return false;
+  const st = String(asset.status || '').toLowerCase();
+  if (['retired', 'broken', 'disposed', 'lost', 'replaced'].includes(st)) return false;
+  return Boolean(
+    asset.desk_id ||
+    asset.assigned_user_id ||
+    ['active', 'in_use', 'assigned'].includes(st)
+  );
+};
+
+export const isAssetInStock = (asset) => {
+  if (!asset) return false;
+  const st = String(asset.status || '').toLowerCase();
+  return !asset.desk_id && !asset.assigned_user_id && st === 'in_stock';
+};
+
 export const useAssetOverview = () => {
   const [summary, setSummary] = useState(null);
   const [reports, setReports] = useState({});
@@ -43,7 +60,7 @@ export const useAssetOverview = () => {
       if (mastersRes.status === 'fulfilled') setMasters(mastersRes.value);
       const failed = [summaryRes, reportsRes, mastersRes].filter(r => r.status === 'rejected');
       if (failed.length) setError('Some dashboard data could not be loaded');
-    } catch (err) {
+    } catch {
       setError('Failed to load dashboard');
     } finally {
       setLoading(false);
@@ -55,8 +72,8 @@ export const useAssetOverview = () => {
   return { summary, reports, masters, loading, error, refetch: load };
 };
 
-export const useAssets = () => {
-  const [items, setItems] = useState([]);
+export const useAssets = (search = '', filters = {}) => {
+  const [allItems, setAllItems] = useState([]);
   const [categories, setCategories] = useState([]);
   const [offices, setOffices] = useState([]);
   const [desks, setDesks] = useState([]);
@@ -70,10 +87,10 @@ export const useAssets = () => {
     setError(null);
     try {
       const [itemsRes, mastersRes] = await Promise.allSettled([
-        getAssets(),
+        getAssets({ limit: 500 }),
         getAssetMasters(),
       ]);
-      if (itemsRes.status === 'fulfilled') setItems(itemsRes.value || []);
+      if (itemsRes.status === 'fulfilled') setAllItems(itemsRes.value || []);
       if (mastersRes.status === 'fulfilled') {
         setCategories(mastersRes.value?.categories || []);
         setOffices(mastersRes.value?.offices || []);
@@ -83,7 +100,7 @@ export const useAssets = () => {
       }
       const failed = [itemsRes, mastersRes].filter(r => r.status === 'rejected');
       if (failed.length) setError('Failed to load assets');
-    } catch (err) {
+    } catch {
       setError('Failed to load assets');
     } finally {
       setLoading(false);
@@ -91,6 +108,46 @@ export const useAssets = () => {
   }, []);
 
   useEffect(() => { load(); }, [load]);
+
+  const statusFilter = filters?.status || 'all';
+  const officeFilter = filters?.office_id || 'all';
+  const categoryFilter = filters?.category_id || 'all';
+  const availabilityFilter = filters?.availability || 'all';
+
+  const items = useMemo(() => {
+    const q = String(search || '').trim().toLowerCase();
+    return allItems.filter((a) => {
+      if (statusFilter !== 'all' && String(a.status || '') !== String(statusFilter)) return false;
+      if (officeFilter !== 'all' && String(a.office_id || '') !== String(officeFilter)) return false;
+      if (categoryFilter !== 'all' && String(a.category_id || '') !== String(categoryFilter)) return false;
+      if (availabilityFilter === 'in_stock' && !isAssetInStock(a)) return false;
+      if (availabilityFilter === 'booked' && !isAssetBooked(a)) return false;
+      if (q) {
+        const hay = [
+          a.asset_tag,
+          a.tracking_code,
+          a.asset_name,
+          a.brand,
+          a.model,
+          a.serial_number,
+          a.imei_number,
+          a.category_name,
+          a.vendor_name,
+          a.office_name,
+          a.desk_no ? `desk ${a.desk_no}` : '',
+          a.desk_code,
+          a.desk_label,
+          a.assigned_user_name,
+          a.desk_occupant_name,
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [allItems, search, statusFilter, officeFilter, categoryFilter, availabilityFilter]);
 
   const create = async (payload) => {
     await saveAsset(payload);
@@ -107,7 +164,21 @@ export const useAssets = () => {
     await load();
   };
 
-  return { items, categories, offices, desks, vendors, users, loading, error, refetch: load, create, update, remove };
+  return {
+    items,
+    allItems,
+    categories,
+    offices,
+    desks,
+    vendors,
+    users,
+    loading,
+    error,
+    refetch: load,
+    create,
+    update,
+    remove,
+  };
 };
 
 export const useDesks = () => {
@@ -125,7 +196,7 @@ export const useDesks = () => {
       setItems(res?.desks || []);
       setOffices(res?.offices || []);
       setUsers(res?.users || []);
-    } catch (err) {
+    } catch {
       setError('Failed to load desks');
     } finally {
       setLoading(false);
@@ -178,7 +249,7 @@ export const useStock = () => {
       }
       const failed = [itemsRes, movementsRes, mastersRes].filter(r => r.status === 'rejected');
       if (failed.length) setError('Failed to load stock');
-    } catch (err) {
+    } catch {
       setError('Failed to load stock');
     } finally {
       setLoading(false);
@@ -226,14 +297,39 @@ export const useHistory = () => {
       const allItems = [];
 
       if (movementsRes.status === 'fulfilled') {
-        allItems.push(...(movementsRes.value || []).map(m => ({
-          id: `move-${m.id}`,
-          type: 'movement',
-          date: m.moved_at,
-          title: `Asset moved`,
-          details: `${m.from_office_name || '—'} → ${m.to_office_name || '—'}`,
-          asset: m.asset_tag,
-        })));
+        allItems.push(...(movementsRes.value || []).map(m => {
+          const toLoc = [m.to_office_name, m.to_desk_no ? `Desk ${m.to_desk_no}` : null].filter(Boolean).join(' · ') || 'Store / Unassigned';
+          const fromLoc = [m.from_office_name, m.from_desk_no ? `Desk ${m.from_desk_no}` : null].filter(Boolean).join(' · ') || 'Store';
+          const givenTo = m.to_employee_name
+            ? `${m.to_employee_name} (${toLoc})`
+            : toLoc;
+          return {
+            id: `move-${m.id}`,
+            type: 'movement',
+            date: m.moved_at,
+            title: m.reason || (m.to_desk_no || m.to_employee_name ? 'Assigned / Moved' : 'Returned to Store'),
+            details: `${fromLoc} → ${givenTo}`,
+            asset: `${m.tracking_code || m.asset_tag || ''} · ${m.asset_name || ''}`.trim(),
+            asset_tag: m.asset_tag || '',
+            tracking_code: m.tracking_code || '',
+            asset_name: m.asset_name || '',
+            brand: m.brand || '',
+            model: m.model || '',
+            serial_number: m.serial_number || '',
+            imei_number: m.imei_number || '',
+            category_name: m.category_name || '',
+            from_employee_name: m.from_employee_name || '',
+            from_location: fromLoc,
+            from_desk_code: m.from_desk_code || '',
+            to_employee_name: m.to_employee_name || '',
+            to_employee_designation: m.to_employee_designation || '',
+            to_location: toLoc,
+            to_desk_no: m.to_desk_no || '',
+            to_desk_code: m.to_desk_code || '',
+            moved_by_name: m.moved_by_name || '',
+            reason: m.reason || '',
+          };
+        }));
       }
 
       if (warrantiesRes.status === 'fulfilled') {
@@ -243,7 +339,11 @@ export const useHistory = () => {
           date: w.warranty_end_date,
           title: `Warranty ${w.status}`,
           details: w.warranty_type || 'Warranty',
-          asset: w.asset_tag,
+          asset: `${w.asset_tag || ''}${w.asset_name ? ` · ${w.asset_name}` : ''}`.trim(),
+          asset_tag: w.asset_tag || '',
+          asset_name: w.asset_name || '',
+          to_employee_name: '',
+          to_location: '',
         })));
       }
 
@@ -255,7 +355,11 @@ export const useHistory = () => {
           date: i.reported_at,
           title: i.issue_title,
           details: `Severity: ${i.severity}, Status: ${i.status}`,
-          asset: i.asset_tag,
+          asset: `${i.asset_tag || ''}${i.asset_name ? ` · ${i.asset_name}` : ''}`.trim(),
+          asset_tag: i.asset_tag || '',
+          asset_name: i.asset_name || '',
+          to_employee_name: '',
+          to_location: '',
         })));
       }
 
@@ -266,7 +370,11 @@ export const useHistory = () => {
           date: r.completed_at || r.started_at,
           title: 'Repair completed',
           details: r.repair_action || 'Repair',
-          asset: r.asset_tag,
+          asset: `${r.asset_tag || ''}${r.asset_name ? ` · ${r.asset_name}` : ''}`.trim(),
+          asset_tag: r.asset_tag || '',
+          asset_name: r.asset_name || '',
+          to_employee_name: '',
+          to_location: '',
         })));
       }
 
@@ -277,13 +385,17 @@ export const useHistory = () => {
           date: r.replaced_at,
           title: 'Asset replaced',
           details: r.replacement_reason || 'Replacement',
-          asset: r.old_asset_tag,
+          asset: r.old_asset_tag || '',
+          asset_tag: r.old_asset_tag || '',
+          asset_name: '',
+          to_employee_name: '',
+          to_location: '',
         })));
       }
 
-      allItems.sort((a, b) => new Date(b.date) - new Date(a.date));
+      allItems.sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0));
       setItems(allItems);
-    } catch (err) {
+    } catch {
       setError('Failed to load history');
     } finally {
       setLoading(false);

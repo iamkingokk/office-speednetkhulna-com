@@ -38,6 +38,8 @@ bun.lock
 # Database backups
 *.sql
 *.sql.gz
+*.dump
+db-backups/
 *.zip
 github_share_repo_*/
 ssh_key

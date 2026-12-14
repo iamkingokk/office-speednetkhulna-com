@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { useNavigate, Link } from "react-router-dom";
+import { useNavigate, useLocation, Link } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { loginUser } from "../services/authService";
 import BrandLogo from "../components/BrandLogo";
@@ -56,6 +56,7 @@ const Login = () => {
     const [lockSeconds, setLockSeconds] = useState(0);
     const [lockScope, setLockScope] = useState(""); // 'account' | 'ip' | ''
     const navigate = useNavigate();
+    const location = useLocation();
     const queryClient = useQueryClient();
 
     const ROLES = { ADMIN: "admin", SUPER_ADMIN: "super admin" };
@@ -120,6 +121,12 @@ const Login = () => {
                 perms.all_access ||
                 perms["system.all_access"] ||
                 user?.["system.all_access"];
+            const params = new URLSearchParams(location.search);
+            const redirectTo = params.get("redirect");
+            if (redirectTo && redirectTo.startsWith("/") && !redirectTo.startsWith("//")) {
+                navigate(redirectTo, { replace: true });
+                return;
+            }
             const role = user?.role?.toLowerCase() ?? "";
             if (hasPower || role === ROLES.ADMIN || role === ROLES.SUPER_ADMIN) {
                 navigate(PATHS.ADMIN_DASHBOARD);
