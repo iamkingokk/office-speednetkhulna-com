@@ -40,6 +40,127 @@
   max-width: 100%;
 }
 
+.barcode-top-row {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  width: 100%;
+}
+
+.barcode-label-box.has-contact {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.42rem;
+  padding: 0.48rem 0.6rem;
+  min-width: 268px;
+  max-width: 350px;
+}
+
+.barcode-label-box.has-contact .barcode-qr-pair {
+  flex: 1;
+  justify-content: space-between;
+}
+
+.barcode-label-box.has-contact .barcode-strip {
+  flex: 1;
+}
+
+.barcode-contact-block {
+  border-top: 1px dashed var(--bs-border-color);
+  padding-top: 0.36rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.14rem;
+  text-align: left;
+  min-width: 0;
+}
+
+.barcode-contact-name {
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: var(--bs-body-color);
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.barcode-contact-role {
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--bs-secondary-color);
+  line-height: 1.25;
+  margin-bottom: 0.06rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.barcode-contact-line {
+  display: flex;
+  align-items: center;
+  gap: 0.36rem;
+  font-size: 0.71rem;
+  font-weight: 600;
+  color: var(--bs-body-color);
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.barcode-contact-line i {
+  width: 11px;
+  text-align: center;
+  font-size: 0.63rem;
+  color: #2563eb;
+  flex-shrink: 0;
+}
+
+.barcode-contact-line span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.verify-sheet .barcode-label-box {
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04);
+}
+
+.verify-sheet .barcode-label-box.has-contact {
+  padding: 0.55rem 0.65rem;
+  gap: 0.45rem;
+  min-width: 276px;
+  max-width: 344px;
+}
+
+.verify-sheet .barcode-strip {
+  border-color: #e2e8f0;
+  padding: 0.2rem 0.4rem 0.16rem;
+}
+
+.verify-sheet .barcode-qr-mini {
+  border-color: #e2e8f0;
+  padding: 0.22rem;
+}
+
+.verify-sheet .barcode-contact-block {
+  border-top: 1px dashed #cbd5e1;
+  padding-top: 0.38rem;
+  gap: 0.14rem;
+}
+
+.verify-sheet .barcode-contact-name,
+.verify-sheet .barcode-contact-line {
+  color: #0f172a;
+}
+
+.verify-sheet .barcode-contact-role {
+  color: #475569;
+}
+
 .barcode-label-box.is-compact {
   padding: 0.25rem 0.35rem;
   gap: 0.32rem;

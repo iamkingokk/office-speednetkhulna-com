@@ -5,6 +5,7 @@ import { notify } from '../../../../utils/notify';
 import AssetFormModal from '../modals/AssetFormModal';
 import PcConfigModal from '../modals/PcConfigModal';
 import BarcodeBadge from '@/components/BarcodeBadge';
+import { printBarcodeCutSheet } from '@/utils/barcodePrintSheet';
 
 const isPcAsset = (asset) => {
   const hay = `${asset.category_name || ''} ${asset.asset_name || ''} ${asset.asset_tag || ''}`.toLowerCase();
@@ -195,7 +196,30 @@ const AssetsTab = ({ onTrackCode = null }) => {
               {assets.length} / {allItems.length}
             </span>
           </div>
-          <div className="d-flex gap-2">
+          <div className="d-flex flex-wrap gap-2">
+            <button
+              type="button"
+              className="btn btn-outline-primary btn-sm"
+              disabled={assets.length === 0}
+              onClick={() =>
+                printBarcodeCutSheet({
+                  sheetTitle: hasFilters ? 'Filtered Assets — Barcode Print Sheet' : 'All Assets — Barcode Print Sheet',
+                  sheetSubtitle: '1-page cut-out sheet · Switch 2 / 3 / 4 per row and cut along dashed borders',
+                  items: assets.map((a) => ({
+                    code: a.tracking_code || a.asset_tag,
+                    publicId: a.public_id,
+                    title: a.asset_name,
+                    category: a.category_name || 'Asset',
+                    subtitle: [a.desk_no ? `Desk ${a.desk_no}` : 'In Stock', a.brand, a.model]
+                      .filter(Boolean)
+                      .join(' · '),
+                  })),
+                })
+              }
+              title="Print all listed asset barcodes on 1 cut-out A4 sheet"
+            >
+              <i className="fa-solid fa-print me-1" /> Print All Assets ({assets.length})
+            </button>
             <button className="btn btn-outline-secondary btn-sm" onClick={refetch} disabled={loading}>
               <i className="fa-solid fa-arrow-rotate-right me-1" /> Refresh
             </button>
@@ -313,7 +337,7 @@ const AssetsTab = ({ onTrackCode = null }) => {
                         code={asset.tracking_code || asset.asset_tag}
                         publicId={asset.public_id}
                         title={asset.asset_name}
-                        subtitle={holder ? `${holder} (Desk ${asset.desk_no || '-'})` : 'In Stock'}
+                        subtitle={asset.desk_no ? `Desk ${asset.desk_no}` : 'In Stock'}
                         variant="table"
                         height={15}
                         onTrack={onTrackCode}

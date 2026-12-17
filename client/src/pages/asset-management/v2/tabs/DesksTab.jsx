@@ -6,6 +6,7 @@ import AssetFormModal from '../modals/AssetFormModal';
 import DeskAssignProductsModal from '../modals/DeskAssignProductsModal';
 import PcConfigModal from '../modals/PcConfigModal';
 import BarcodeBadge from '@/components/BarcodeBadge';
+import { printBarcodeCutSheet } from '@/utils/barcodePrintSheet';
 import { confirmAction } from '../../../../utils/confirm';
 import { notify } from '../../../../utils/notify';
 
@@ -459,7 +460,13 @@ const DesksTab = ({ focusedDeskId = null, onTrackCode = null }) => {
                           code={selectedDesk.desk_code || `SN-DSK-${String(selectedDesk.id).padStart(3, '0')}`}
                           publicId={selectedDesk.public_id}
                           title={`Desk ${selectedDesk.desk_no}`}
-                          subtitle={selectedDesk.assigned_user_name || selectedDesk.office_name}
+                          subtitle={selectedDesk.office_name}
+                          contactInfo={{
+                            name: selectedDesk.assigned_user_name || 'Unassigned',
+                            designation: selectedDesk.assigned_user_designation || '',
+                            phone: selectedDesk.assigned_user_phone || '',
+                            email: selectedDesk.official_email || selectedDesk.assigned_user_email || '',
+                          }}
                           variant="compact"
                           height={28}
                           onTrack={onTrackCode}
@@ -486,18 +493,43 @@ const DesksTab = ({ focusedDeskId = null, onTrackCode = null }) => {
                   </div>
 
                   <div className="desk-assets-panel">
-                    <div className="desk-assets-panel-header d-flex justify-content-between align-items-center mb-2">
+                    <div className="desk-assets-panel-header d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
                       <h6 className="mb-0">
                         <i className="fa-solid fa-laptop text-primary me-1" />
                         Assigned Products ({deskAssets.length})
                       </h6>
-                      <button
-                        type="button"
-                        className="btn btn-outline-primary btn-sm py-0 px-2"
-                        onClick={() => setShowAssignModal(true)}
-                      >
-                        + Assign from Stock
-                      </button>
+                      <div className="d-flex align-items-center gap-2">
+                        {deskAssets.length > 0 && (
+                          <button
+                            type="button"
+                            className="btn btn-outline-secondary btn-sm py-0 px-2"
+                            onClick={() =>
+                              printBarcodeCutSheet({
+                                sheetTitle: `Desk ${selectedDesk.desk_no} — All Asset Barcodes`,
+                                sheetSubtitle: `${selectedDesk.office_name || 'Office'} · Cut along dashed lines to label each item`,
+                                items: deskAssets.map((a) => ({
+                                  code: a.tracking_code || a.asset_tag,
+                                  publicId: a.public_id,
+                                  title: a.asset_name,
+                                  category: a.category_name || 'Asset',
+                                  subtitle: `Desk ${selectedDesk.desk_no}${a.brand ? ` · ${a.brand}` : ''}`,
+                                })),
+                              })
+                            }
+                            title="Print all assigned asset barcodes on 1 cut-out A4 page"
+                          >
+                            <i className="fa-solid fa-print me-1" />
+                            Print All Assets
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="btn btn-outline-primary btn-sm py-0 px-2"
+                          onClick={() => setShowAssignModal(true)}
+                        >
+                          + Assign from Stock
+                        </button>
+                      </div>
                     </div>
 
                     {deskAssets.length > 0 ? (
@@ -526,7 +558,7 @@ const DesksTab = ({ focusedDeskId = null, onTrackCode = null }) => {
                                       code={asset.tracking_code || asset.asset_tag}
                                       publicId={asset.public_id}
                                       title={asset.asset_name}
-                                      subtitle={`Desk ${selectedDesk.desk_no} • ${selectedDesk.assigned_user_name || selectedDesk.office_name}`}
+                                      subtitle={`Desk ${selectedDesk.desk_no} • ${selectedDesk.office_name}`}
                                       variant="compact"
                                       height={20}
                                       onTrack={onTrackCode}

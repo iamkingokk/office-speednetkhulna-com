@@ -4,6 +4,204 @@ All code, configuration, database schema, and structural changes to `office-spee
 
 ---
 
+## [2026-12-17 11:38 +06:00] — Filter Warranty Tracker to Warranty Products Only & Auto-Carry IT Asset Warranty on Desk Assignment
+
+- **Git Branch:** `feat/asset-it-category-tags`
+- **Author / Session:** Local development (`feat/asset-it-category-tags`)
+
+### Summary & Motivation
+The Warranty Tracker previously listed all registered assets, including items that had no warranty coverage set. Updated `WarrantyTab.jsx` to show **only products with warranty coverage** (both registered assets with warranty dates/claims and IT Asset catalog items carrying `warranty_months > 0` with remaining stock), and updated `assignAssetsToDesk` so assigning an IT Asset SKU with `warranty_months > 0` automatically populates `warranty_start_date`, `warranty_end_date`, `warranty_provider`, and `asset_warranties`.
+
+### Modified Files
+- `client/src/pages/asset-management/v2/tabs/WarrantyTab.jsx` — Excluded non-warranty products from the Warranty Tracker table and stats; included IT Stock products with `warranty_months > 0` (tagged with `IT Stock (qty unit)`); updated the 4th KPI card to `Warranty Claims`; removed the `No Warranty Set` dropdown option; enhanced vendor filter matching by ID or vendor name.
+- `server/controllers/assetManagementController.js` — Updated `assignAssetsToDesk` to compute `warranty_start_date` and `warranty_end_date` from `it_products.purchase_date` + `warranty_months` and sync `asset_warranties` automatically on assignment.
+- `docs/CHANGES.md` — Documented this change entry.
+
+### Configuration, Migration & Verification Notes
+- No database schema migration or environment variable changes required.
+- Verified backend syntax via `node -c server/controllers/assetManagementController.js` (exit `0`).
+- Verified zero ESLint errors or warnings (`--max-warnings 0`) on `WarrantyTab.jsx` and clean frontend bundle via `npm.cmd run build` (`vite build`, exit code `0`).
+
+---
+
+## [2026-12-17 11:27 +06:00] — Add Warranty Tracker Tab, Warranty Entry Modal & RMA Claim Tracking in Asset Management
+
+- **Git Branch:** `feat/asset-it-category-tags`
+- **Author / Session:** Local development (`feat/asset-it-category-tags`)
+
+### Summary & Motivation
+Asset Management previously tracked warranty dates on individual assets and exposed backend `/api/assets/warranties` endpoints, but lacked a dedicated **Warranty Tracker** workspace for monitoring expiring warranties, setting/renewing coverage periods, and logging/resolving vendor warranty (RMA) claims.
+
+1. **Dedicated `Warranty` Tab (`WarrantyTab.jsx` & `WarrantyFormModal.jsx`):**
+   - **4 Interactive KPI Filter Cards:** Active Coverage (`> 30d` + `31–90d` hint), Expiring `≤ 30 Days`, Expired Warranty, and Claims & Uncovered (with count of assets missing warranty dates).
+   - **Unified Warranty Table:** Merges `asset_warranties` records with all registered assets so IT staff can see covered, expiring, expired, under-claim, and uncovered assets in one view, complete with search/status/vendor/office filters, countdown badges, elapsed warranty progress bars, vendor support contact info, and clickable barcode tracking pills.
+   - **Add / Update Warranty Modal (`WarrantyFormModal.jsx`):** Supports asset selection, vendor/provider selection, warranty type, start/end dates, **quick duration presets (`+6 Months`, `+1 Year`, `+2 Years`, `+3 Years`, `+5 Years`)**, coverage terms, and invoice/RMA notes.
+   - **RMA / Warranty Claims Workflow:** Built-in **Log Warranty Claim** modal (`POST /api/assets/issues` with `warranty_claimed: true`) and a **Warranty Claims & RMA Log** table with one-click **Mark Resolved** (`PATCH /api/assets/issues/:id`) that closes the claim and restores asset status.
+2. **Navigation & Dashboard Integration (`AssetManagementV2.jsx` & `DashboardTab.jsx`):**
+   - Added the **Warranty** tab (`fa-shield-halved`) with an expiring count badge right after `Stock`, made the top header `Expiring` chip clickable, and linked Dashboard's `Fleet Health & Alerts` card and `30-Day Warranty Radar` row directly to the `Warranty` tab.
+3. **Backend Warranty Sync & Query Enhancements (`assetManagementController.js`):**
+   - Enhanced `listWarranties` to return full asset tracking code, category, brand/model, holder/desk info, and vendor phone/warranty contact.
+   - Updated `createWarranty` to sync `warranty_start_date`, `warranty_end_date`, `vendor_id`, and `warranty_provider` back onto `assets` so summary pills, Dashboard, Assets tab, and Warranty Tracker stay consistent.
+   - Updated `createIssue` (`warranty_claimed: true`) to upsert `asset_warranties` and increment `claim_count` even when an asset didn't have a prior row in `asset_warranties`.
+
+### Added / Modified Files
+- **Added** `client/src/pages/asset-management/v2/tabs/WarrantyTab.jsx` — Full Warranty Tracker tab with KPI filter cards, countdown progress bars, RMA claim modal, and claims log.
+- **Added** `client/src/pages/asset-management/v2/modals/WarrantyFormModal.jsx` — Add/update warranty modal with quick duration preset pills.
+- **Modified** `client/src/pages/asset-management/v2/tabs/index.js` — Exported `WarrantyTab`.
+- **Modified** `client/src/pages/AssetManagementV2.jsx` — Added `Warranty` tab, expiring count badge, clickable `Expiring` header pill, and overview refetch hook.
+- **Modified** `client/src/pages/asset-management/v2/tabs/DashboardTab.jsx` — Linked `Fleet Health & Alerts` KPI and `30-Day Warranty Radar` directly to the `Warranty` tab.
+- **Modified** `server/controllers/assetManagementController.js` — Enriched `listWarranties`, synced `assets` warranty columns in `createWarranty`, and upserted `asset_warranties.claim_count` in `createIssue`.
+- **Modified** `docs/CHANGES.md` — Documented this change entry.
+
+### Configuration, Migration & Verification Notes
+- No database schema migration or environment variable changes required (`asset_warranties` and `asset_issues` tables already exist).
+- Verified backend syntax via `node -c server/controllers/assetManagementController.js` (exit `0`).
+- Verified zero ESLint errors or warnings (`--max-warnings 0`) across all 5 added/modified frontend files and clean production bundle via `npm.cmd run build` (`vite build`, exit code `0`).
+
+---
+
+## [2026-12-17 11:18 +06:00] — Reorganize Official Asset Verification Form & Add 1-Page "Print All Assets" Cut-Out Barcode Sheet
+
+- **Git Branch:** `feat/asset-it-category-tags`
+- **Author / Session:** Local development (`feat/asset-it-category-tags`)
+
+### Summary & Motivation
+The Official Asset Verification Form (`/asset-track/:token`) needed cleaner structural balance between its header letterhead, Desk Barcode+QR card, custodian identity strip, and assigned assets section. In addition, when multiple separate assets exist on a desk or in inventory, IT staff need a **"Print All Assets"** option that lays out all asset barcodes on a single A4 page with dashed cut lines so stickers can be printed together and cut out individually for physical hardware labeling (without employee names on individual asset tags).
+
+1. **1-Page A4 Cut-Out Barcode Print Sheet Utility (`barcodePrintSheet.js`):**
+   - Created `printBarcodeCutSheet()` using ISO/IEC 16388 Code-39 SVG barcodes and scannable vector QR codes (`react-qr-code` via `react-dom/server`).
+   - Renders an A4 print-ready cut-out sheet with dashed scissor cut lines (`break-inside: avoid`), live **2 / 3 / 4 columns per row** density toggle (auto-selecting 3/row or 4/row compact layout for large batches), and a **Cut Lines ON/OFF** toggle.
+   - Keeps individual asset tags strictly clean (product code, barcode, QR, asset title, category/desk — no employee name/contact block), while Desk tags retain Name, Designation, Office Phone, and Office Mail when printed.
+2. **Organized Asset Verification Form Layout (`PublicAssetTrack.jsx` & `BarcodeBadge.css`):**
+   - Balanced top letterhead band (`.verify-header-band`) with aligned verification metadata strip (`Verified` date, location pill, assigned hardware count) opposite a crisp white Desk Barcode+QR card.
+   - Refined custodian identity strip (`.verify-identity-strip`) with accent left border, structured `ID:` pill, improved section headers with count pills, zebra-striped asset details table, and cleaner empty-state styling.
+   - Added screen-only **`Print All Assets (N)`** (in both the top toolbar and the Assigned Asset Details header) and **`Print Desk Tag` / `Print Tag`** buttons.
+3. **Wired `Print All Assets` Across Asset Management & IT Asset Views:**
+   - Added one-click 1-page cut-out sheet buttons in `DesksTab.jsx` (`Assigned Products`), `AssetsTab.jsx` (`All Assets`, respecting active filters), `StockTab.jsx` (`Stock Inventory`, respecting active filters), `TrackCodeModal.jsx` (Desk Tracker modal), and `ItProducts.jsx` (`IT Asset` catalog).
+
+### Added / Modified Files
+- **Added** `client/src/utils/barcodePrintSheet.js` — Reusable Code-39 + QR 1-page A4 cut-out barcode sheet generator with 2/3/4-column density controls and dashed cut lines.
+- **Modified** `client/src/pages/PublicAssetTrack.jsx` — Reorganized verification form header, custodian card, asset table section, and added `Print All Assets` + `Print Desk Tag` / `Print Tag` actions.
+- **Modified** `client/src/styles/BarcodeBadge.css` — Refined `.verify-sheet` Desk Barcode+QR card spacing, border contrast, and alignment.
+- **Modified** `client/src/pages/asset-management/v2/tabs/DesksTab.jsx` — Added `Print All Assets` button inside the selected desk's `Assigned Products` header.
+- **Modified** `client/src/pages/asset-management/v2/tabs/AssetsTab.jsx` — Added `Print All Assets (N)` button in the `All Assets` card header.
+- **Modified** `client/src/pages/asset-management/v2/tabs/StockTab.jsx` — Added `Print All Barcodes (N)` button in the `Stock Inventory` card header.
+- **Modified** `client/src/pages/asset-management/v2/modals/TrackCodeModal.jsx` — Added `Print All Assets` button in the Desk Tracker modal's assigned products section.
+- **Modified** `client/src/pages/ItProducts.jsx` — Added `Print All (N)` button in the IT Asset catalog header.
+- **Modified** `docs/CHANGES.md` — Documented this change entry.
+
+### Configuration, Migration & Verification Notes
+- No backend, database, or environment variable changes required.
+- Verified zero ESLint errors or warnings (`--max-warnings 0`) across all 7 created/modified JS/JSX files and clean production bundle via `npm.cmd run build` (`vite build`, exit code `0`).
+
+---
+
+## [2026-12-17 10:57 +06:00] — Limit Employee Name/Contact Block on Barcodes & Printed Stickers to Desk Tags Only
+
+- **Git Branch:** `feat/asset-it-category-tags`
+- **Author / Session:** Local development (`feat/asset-it-category-tags`)
+
+### Summary & Motivation
+When printing individual product/asset barcode tags separately, the custodian Name, Designation, Office Phone, and Office Mail block was appearing on non-desk asset stickers as well. Restricted `contactInfo` (and inline custodian details) exclusively to **Desk** barcode badges/forms (`SNK-DSK-*` / `SN-DSK-*`), so individual asset, stock, and IT product barcode tags print cleanly without employee name/contact details.
+
+### Modified Files
+- `client/src/pages/PublicAssetTrack.jsx` — Restricted `contactInfo` and `showContactInBox` on the top-right Barcode + QR card strictly to `data.match_type === 'desk'`.
+- `client/src/pages/asset-management/v2/tabs/DesksTab.jsx` — Removed `contactInfo` from assigned individual asset `BarcodeBadge` instances while retaining it on the Desk hero `BarcodeBadge`.
+- `client/src/pages/asset-management/v2/modals/TrackCodeModal.jsx` — Removed `contactInfo` from individual product/asset `BarcodeBadge` while retaining it on Desk tracker `BarcodeBadge`.
+- `client/src/pages/asset-management/v2/tabs/AssetsTab.jsx` — Removed `contactInfo` from asset table `BarcodeBadge` instances.
+- `client/src/pages/asset-management/v2/tabs/StockTab.jsx` — Removed `contactInfo` from stock table `BarcodeBadge` instances.
+- `docs/CHANGES.md` — Documented this change entry.
+
+### Configuration, Migration & Verification Notes
+- No backend, database, or environment variable changes required.
+- Verified zero ESLint errors or warnings (`--max-warnings 0`) across all 5 modified JSX files and clean frontend bundle via `npm.cmd run build` (`vite build`, exit code `0`).
+
+---
+
+## [2026-12-16 18:26 +06:00] — Display Custodian Name, Designation, Office Phone & Mail Inside Barcode/QR Box and Printed Stickers
+
+- **Git Branch:** `feat/asset-it-category-tags`
+- **Author / Session:** Local development (`feat/asset-it-category-tags`)
+
+### Summary & Motivation
+On the Official Asset Verification Form (`/asset-track/:token`) and printed barcode/QR stickers, the top-right Barcode + QR box previously displayed only the 1D Code-39 barcode and QR code. Updated `BarcodeBadge` so the Barcode + QR box (and printed sticker labels across Asset Management) displays the assigned custodian's **Name**, **Designation**, **Office Phone**, and **Office Mail** directly inside the box.
+
+1. **Inline Custodian Details & Print Sticker Block (`BarcodeBadge.jsx` & `BarcodeBadge.css`):**
+   - Added `contactInfo` (`{ name, designation, phone, email }`) and `showContactInBox` props to `BarcodeBadge`.
+   - When `showContactInBox` is enabled (on `PublicAssetTrack.jsx`), renders a structured single-line-aligned custodian section inside `.barcode-label-box.has-contact` directly beneath the Barcode + QR row, with forced light-surface contrast on `.verify-sheet`.
+   - Updated `handlePrint` in `BarcodeBadge.jsx` so printed physical desk/asset stickers also include Name, Designation, Office Phone, and Office Mail below the Barcode + QR pair.
+   - Removed an unreachable duplicate `if (variant === 'table')` block inside `if (variant === 'pill')` in `BarcodeBadge.jsx`.
+2. **Backend Phone & Official Email Fields (`assetManagementController.js`):**
+   - Added `u.phone AS assigned_user_phone` (and `phone` on `users`) in `getMasterData`, and added `d.official_email AS desk_official_email`, `du.email AS desk_occupant_email`, `du.phone AS desk_occupant_phone`, and `au.phone AS assigned_user_phone` in `listAssets` so sticker prints from `Desks`, `Assets`, and `Stock` tabs always have phone and official email available.
+3. **Wired `contactInfo` Across Views:**
+   - Passed `contactInfo` (and `showContactInBox` on the verification sheet) in `PublicAssetTrack.jsx`, `DesksTab.jsx`, `TrackCodeModal.jsx`, `AssetsTab.jsx`, and `StockTab.jsx`.
+
+### Modified Files
+- `client/src/components/BarcodeBadge.jsx` — Added `contactInfo` / `showContactInBox` rendering inside the Barcode + QR box and in the printed sticker HTML template; cleaned dead `variant` branch.
+- `client/src/styles/BarcodeBadge.css` — Added `.barcode-top-row`, `.barcode-label-box.has-contact`, `.barcode-contact-*`, and `.verify-sheet` contrast rules.
+- `client/src/pages/PublicAssetTrack.jsx` — Enabled `showContactInBox` with custodian Name, Designation, Office Phone, and Office Mail in the top-right Barcode + QR box.
+- `client/src/pages/asset-management/v2/tabs/DesksTab.jsx` — Passed desk custodian `contactInfo` to desk and assigned-asset `BarcodeBadge` instances for sticker printing.
+- `client/src/pages/asset-management/v2/modals/TrackCodeModal.jsx` — Passed custodian `contactInfo` to desk and product `BarcodeBadge` instances.
+- `client/src/pages/asset-management/v2/tabs/AssetsTab.jsx` — Passed custodian `contactInfo` to asset table `BarcodeBadge` instances.
+- `client/src/pages/asset-management/v2/tabs/StockTab.jsx` — Passed custodian `contactInfo` to registered asset rows in the stock table.
+- `server/controllers/assetManagementController.js` — Included custodian phone and desk official email fields in `getMasterData` and `listAssets`.
+- `docs/CHANGES.md` — Documented this change entry.
+
+### Configuration, Migration & Verification Notes
+- No database schema migration or environment variable changes required (`users.phone` and `asset_desks.official_email` already exist).
+- Verified backend syntax via `node -c server/controllers/assetManagementController.js` (exit `0`).
+- Verified zero ESLint errors or warnings (`--max-warnings 0`) across all 6 modified JSX files and clean frontend bundle via `npm.cmd run build` (`vite build`, exit `0`).
+
+---
+
+## [2026-12-16 18:12 +06:00] — Redesign Asset Management Dashboard with Executive Analytics & Fix Header Toolbar Alignment
+
+- **Git Branch:** `feat/asset-it-category-tags`
+- **Author / Session:** Local development (`feat/asset-it-category-tags`)
+
+### Summary & Motivation
+The Asset Management **Dashboard** tab previously displayed a `Recent Activity` feed and a `10 RECENT ACTIVITY` stat card that duplicated the dedicated `History` tab, while its `Active Assets` counter only counted literal `status === 'active'` rows rather than actual booked/deployed hardware. In addition, the top-right `Scan` button wrapped onto a second line below the `Track Code / Barcode` bar on standard desktop widths.
+
+1. **Replaced Redundant Activity Feed with Unique Executive Dashboard Widgets (`DashboardTab.jsx`):**
+   - **4 Interactive Executive KPI Cards:** Workstation Occupancy (`Assigned / Total Desks` + `% Active` & open desk count), Deployment Split (`Booked` units vs `+Free` stock pool across registered assets and IT Asset catalog), Portfolio Valuation (`৳` total across registered hardware + IT stock pool), and Fleet Health & Alerts (`%` condition health score with expiring warranty, issue, and low-stock counts).
+   - **Asset Allocation & Condition Panel:** Pure SVG Donut chart breaking down `Booked on Desks`, `Free Asset Stock`, `IT Catalog Pool`, and `Service / Inactive` units, paired with a Physical Condition stacked bar and PC/IMEI telemetry chips.
+   - **Hardware Category & Investment Breakdown:** Proportional dual-segment progress bars (`Booked` vs `Free`) and valuation totals across hardware categories (`PC`, `Monitor`, `Mobile`, `Router`, `UPS`, `Storage`, etc.).
+   - **Office & Branch Workstation Matrix + Equipped Workstations Spotlight:** Per-office desk occupancy bars, open seat counts, deployed asset counts, and top equipped workstations with one-click jump-to-desk and instant barcode verification actions.
+   - **Operational Radar, Top Suppliers & Command Hub:** 30-day warranty radar, stock replenishment health, hardware incident status, top hardware vendors by spend (linking to `/vendor-list`), and a compact 2×2 workspace shortcut grid (`Manage Desks`, `Asset Registry`, `IT Asset Catalog`, `Audit Trail`).
+   - Removed the redundant `useHistory()` call from `DashboardTab.jsx`, saving 5 background API calls on initial Asset Management load.
+2. **Single-Line Header Track + Scan Toolbar (`AssetManagementV2.jsx` & `AssetManagementV2.css`):**
+   - Grouped the `Track Code / Barcode` form and `Scan` button inside `.header-track-actions` (`flex-wrap: nowrap` on `>= 576px`) with matched `38px` control heights so `Scan` stays aligned on one horizontal row.
+
+### Modified Files
+- `client/src/pages/asset-management/v2/tabs/DashboardTab.jsx` — Replaced `Recent Activity` feed and basic quick-actions list with executive asset, desk, category, office, vendor, and health analytics widgets.
+- `client/src/pages/AssetManagementV2.jsx` — Passed `summary`, `reports`, `masters`, `onTrackCode`, `onOpenDesk`, and `onOpenScanner` to `DashboardTab`, and wrapped header tracking controls in `.header-track-actions`.
+- `client/src/styles/AssetManagementV2.css` — Added `.header-track-actions` / `.header-scan-btn` single-line toolbar rules and `.am-exec-dashboard` theme-aware styles for light and dark modes.
+- `docs/CHANGES.md` — Documented this change entry.
+
+### Configuration, Migration & Verification Notes
+- No database migration or environment variable changes required.
+- Verified zero ESLint errors or warnings via `npx.cmd cross-env ESLINT_USE_FLAT_CONFIG=false eslint --max-warnings 0 "src\pages\AssetManagementV2.jsx" "src\pages\asset-management\v2\tabs\DashboardTab.jsx"`.
+- Verified clean production frontend bundle via `npm.cmd run build` (`vite build`, exit code `0`).
+
+---
+
+## [2026-12-16 17:39 +06:00] — Reset Local Dev Super Admin Password & Clear Login Rate-Limit Lockout
+
+- **Git Branch:** `feat/asset-it-category-tags`
+- **Author / Session:** Local development (`office_db_backup`)
+
+### Summary & Motivation
+The local PostgreSQL `office_db_backup` database had reverted `users.id = 1` (`SN-01` / `Speed Net Admin`) to the original production password hash, causing `POST /api/auth/login` to fail with HTTP `401` (`Invalid login credentials`) and increment `login_rate_limits`. Reset the local Super Admin password back to `Admin@123456` and cleared `login_rate_limits`.
+
+### Modified Data / Files
+- **Local Database (`office_db_backup`):** Updated `users` (`id = 1`, `employee_id = 'SN-01'`) bcrypt password hash to `Admin@123456` (`must_change_password = false`, `status = 'Active'`) and cleared rows in `login_rate_limits` (no codebase source files changed).
+- `docs/CHANGES.md` — Recorded this local database credential reset.
+
+### Configuration, Migration & Verification Notes
+- Verified `POST http://localhost:5000/api/auth/login` with `01576657260` / `Admin@123456` returned HTTP `200` (`Speed Net Admin`, `Super Admin`, `SN-01`).
+
+---
+
 ## [2026-12-13 10:30 +06:00] — Editable Desk Code in Asset Management (Desk Form & Update API)
 
 - **Git Branch:** `abu-bakkar-work`

@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import BarcodeBadge from '@/components/BarcodeBadge';
+import { printBarcodeCutSheet } from '@/utils/barcodePrintSheet';
 
 const formatDateTime = (val) => {
   if (!val) return '—';
@@ -179,7 +180,13 @@ const TrackCodeModal = ({
                       code={result.desk.desk_code}
                       publicId={result.desk.public_id}
                       title={`Desk ${result.desk.desk_no}`}
-                      subtitle={result.desk.assigned_user_name || result.desk.office_name}
+                      subtitle={result.desk.office_name}
+                      contactInfo={{
+                        name: result.desk.assigned_user_name || 'Unassigned',
+                        designation: result.desk.assigned_user_designation || '',
+                        phone: result.desk.assigned_user_phone || '',
+                        email: result.desk.official_email || result.desk.assigned_user_email || '',
+                      }}
                       variant="compact"
                       showQr
                       height={32}
@@ -215,9 +222,33 @@ const TrackCodeModal = ({
                 </div>
               </div>
 
-              <div className="track-section-title">
-                <i className="fa-solid fa-laptop me-2" />
-                Products Currently on This Desk ({result.assigned_assets?.length || 0})
+              <div className="track-section-title d-flex justify-content-between align-items-center gap-2">
+                <span>
+                  <i className="fa-solid fa-laptop me-2" />
+                  Products Currently on This Desk ({result.assigned_assets?.length || 0})
+                </span>
+                {result.assigned_assets?.length > 0 && (
+                  <button
+                    type="button"
+                    className="btn btn-outline-primary btn-sm py-0 px-2"
+                    onClick={() =>
+                      printBarcodeCutSheet({
+                        sheetTitle: `Desk ${result.desk.desk_no} — All Asset Barcodes`,
+                        sheetSubtitle: '1-page cut-out sheet · Cut along dashed borders to affix on each item',
+                        items: result.assigned_assets.map((item) => ({
+                          code: item.tracking_code || item.asset_tag,
+                          publicId: item.public_id,
+                          title: item.asset_name,
+                          category: item.category_name || 'Asset',
+                          subtitle: `Desk ${result.desk.desk_no}${item.brand ? ` · ${item.brand}` : ''}`,
+                        })),
+                      })
+                    }
+                  >
+                    <i className="fa-solid fa-print me-1" />
+                    Print All Assets
+                  </button>
+                )}
               </div>
               {result.assigned_assets?.length ? (
                 <div className="track-desk-products-grid">

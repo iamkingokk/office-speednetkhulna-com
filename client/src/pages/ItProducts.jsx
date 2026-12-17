@@ -17,6 +17,7 @@ import { confirmAction } from '@/utils/confirm';
 import { notify } from '@/utils/notify';
 import { trackAssetOrDeskByCode } from '@/services/assetService';
 import BarcodeBadge from '@/components/BarcodeBadge';
+import { printBarcodeCutSheet } from '@/utils/barcodePrintSheet';
 import '@styles/ItProducts.css';
 
 const UNIT_OPTIONS = ['pcs', 'set', 'box', 'meter', 'roll', 'license'];
@@ -835,6 +836,28 @@ const ItProducts = () => {
           </div>
         </div>
         <div className="d-flex flex-wrap align-items-center gap-2">
+          <button
+            type="button"
+            className="btn btn-sm btn-outline-primary"
+            onClick={() =>
+              printBarcodeCutSheet({
+                sheetTitle: 'IT Asset Catalog — All Barcode Tags',
+                sheetSubtitle: '1-page cut-out sheet · Cut along dashed lines to affix on each hardware box/item',
+                items: items.map((item) => ({
+                  code: item.product_code || `ITP-${String(item.id).padStart(4, '0')}`,
+                  publicId: item.public_id,
+                  title: item.name,
+                  category: item.category || 'IT Asset',
+                  subtitle: [item.brand, item.model].filter(Boolean).join(' · '),
+                })),
+              })
+            }
+            disabled={loading || items.length === 0}
+            title="Print all listed IT Asset barcodes on 1 cut-out A4 sheet"
+          >
+            <i className="fa-solid fa-print me-1" aria-hidden="true" />
+            Print All ({items.length})
+          </button>
           <button
             type="button"
             className="btn btn-sm btn-outline-secondary"

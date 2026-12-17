@@ -1,7 +1,7 @@
 import React, { useState, useCallback } from 'react';
 import { useAssetOverview } from '@/hooks/useAssetData';
 import { trackAssetOrDeskByCode } from '@/services/assetService';
-import { DashboardTab, AssetsTab, DesksTab, StockTab, HistoryTab } from './asset-management/v2/tabs';
+import { DashboardTab, AssetsTab, DesksTab, StockTab, WarrantyTab, HistoryTab } from './asset-management/v2/tabs';
 import { TrackCodeModal, ScanBarcodeModal } from './asset-management/v2/modals';
 import '@styles/AssetManagementV2.css';
 
@@ -16,7 +16,14 @@ const AssetManagementV2 = () => {
   const [trackResult, setTrackResult] = useState(null);
   const [trackLastCode, setTrackLastCode] = useState('');
 
-  const { masters, summary, loading: overviewLoading, error: overviewError } = useAssetOverview();
+  const {
+    masters,
+    summary,
+    reports,
+    loading: overviewLoading,
+    error: overviewError,
+    refetch: refetchOverview,
+  } = useAssetOverview();
 
   const handleTrackCode = useCallback(async (rawCode) => {
     const code = String(rawCode ?? trackInput).trim();
@@ -53,6 +60,7 @@ const AssetManagementV2 = () => {
     { key: 'desks', label: 'Desks', icon: 'fa-table-cells-large' },
     { key: 'assets', label: 'Assets', icon: 'fa-laptop' },
     { key: 'stock', label: 'Stock', icon: 'fa-boxes-stacked' },
+    { key: 'warranty', label: 'Warranty', icon: 'fa-shield-halved', badge: summary?.warranty_soon || 0 },
     { key: 'history', label: 'History', icon: 'fa-clock-rotate-left' },
   ];
 
@@ -79,7 +87,15 @@ const AssetManagementV2 = () => {
                 <i className="fa-solid fa-laptop text-warning" />
                 <strong>{summary.assets ?? 0}</strong> Assets
               </span>
-              <span className="header-kpi-chip">
+              <span
+                className="header-kpi-chip"
+                role="button"
+                tabIndex={0}
+                style={{ cursor: 'pointer' }}
+                onClick={() => setActiveTab('warranty')}
+                onKeyDown={(e) => e.key === 'Enter' && setActiveTab('warranty')}
+                title="Open Warranty Tracker"
+              >
                 <i className="fa-solid fa-shield-halved text-danger" />
                 <strong>{summary.warranty_soon ?? 0}</strong> Expiring
               </span>
@@ -91,7 +107,7 @@ const AssetManagementV2 = () => {
           )}
         </div>
 
-        <div className="d-flex align-items-center gap-2 flex-wrap">
+        <div className="header-track-actions">
           <form className="track-header-bar" onSubmit={handleTrackSubmit}>
             <i className="fa-solid fa-barcode" aria-hidden="true" />
             <input
@@ -108,11 +124,12 @@ const AssetManagementV2 = () => {
           </form>
           <button
             type="button"
-            className="btn btn-outline-primary btn-sm d-inline-flex align-items-center gap-1"
+            className="btn btn-outline-primary btn-sm header-scan-btn"
             onClick={() => setScanModalOpen(true)}
             title="Scan Barcode or QR with Camera, Photo, or USB Scanner"
           >
-            <i className="fa-solid fa-camera" /> Scan
+            <i className="fa-solid fa-camera" />
+            <span>Scan</span>
           </button>
         </div>
       </div>
@@ -134,12 +151,23 @@ const AssetManagementV2 = () => {
           >
             <i className={`fa-solid ${tab.icon} me-1`} />
             {tab.label}
+            {tab.badge > 0 && (
+              <span className="badge bg-warning text-dark ms-1">{tab.badge}</span>
+            )}
           </button>
         ))}
       </div>
 
       {activeTab === 'dashboard' && (
-        <DashboardTab setActiveTab={setActiveTab} />
+        <DashboardTab
+          setActiveTab={setActiveTab}
+          summary={summary}
+          reports={reports}
+          masters={masters}
+          onTrackCode={handleTrackCode}
+          onOpenDesk={handleOpenDeskFromTracker}
+          onOpenScanner={() => setScanModalOpen(true)}
+        />
       )}
       {activeTab === 'assets' && (
         <AssetsTab masters={masters} onTrackCode={handleTrackCode} />
@@ -149,6 +177,13 @@ const AssetManagementV2 = () => {
       )}
       {activeTab === 'stock' && (
         <StockTab onTrackCode={handleTrackCode} />
+      )}
+      {activeTab === 'warranty' && (
+        <WarrantyTab
+          masters={masters}
+          onTrackCode={handleTrackCode}
+          onWarrantyChanged={refetchOverview}
+        />
       )}
       {activeTab === 'history' && (
         <HistoryTab onTrackCode={handleTrackCode} />

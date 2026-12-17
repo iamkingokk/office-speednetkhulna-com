@@ -4,6 +4,7 @@ import { moveAsset, assignAssetsToDesk } from '../../../../services/assetService
 import { getItProducts } from '../../../../services/itProductService';
 import StockItemModal from '../modals/StockItemModal';
 import BarcodeBadge from '@/components/BarcodeBadge';
+import { printBarcodeCutSheet } from '@/utils/barcodePrintSheet';
 import { notify } from '../../../../utils/notify';
 import { confirmAction } from '../../../../utils/confirm';
 
@@ -314,7 +315,29 @@ const StockTab = ({ onTrackCode = null }) => {
             <span className="badge bg-success-subtle text-success-emphasis">{stats.inStock} In Stock</span>
             <span className="badge bg-primary-subtle text-primary-emphasis">{stats.booked} Booked</span>
           </div>
-          <div className="d-flex gap-2">
+          <div className="d-flex flex-wrap gap-2">
+            <button
+              type="button"
+              className="btn btn-outline-primary btn-sm"
+              disabled={filteredRows.filter((r) => Boolean(r.code)).length === 0}
+              onClick={() => {
+                const printable = filteredRows.filter((r) => Boolean(r.code));
+                printBarcodeCutSheet({
+                  sheetTitle: 'Stock Inventory — All Asset Barcodes',
+                  sheetSubtitle: '1-page cut-out sheet · Cut along dashed lines to stick on each product',
+                  items: printable.map((r) => ({
+                    code: r.code,
+                    publicId: r.raw?.public_id,
+                    title: r.name,
+                    category: r.category,
+                    subtitle: r.availabilityLabel || 'Stock',
+                  })),
+                });
+              }}
+              title="Print all listed stock barcodes on 1 cut-out A4 sheet"
+            >
+              <i className="fa-solid fa-print me-1" /> Print All Barcodes ({filteredRows.filter((r) => Boolean(r.code)).length})
+            </button>
             <button
               className="btn btn-outline-secondary btn-sm"
               onClick={() => {

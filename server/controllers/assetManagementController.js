@@ -490,6 +490,7 @@ const getMasterData = async (req, res) => {
                     o.code AS office_code,
                     u.full_name AS assigned_user_name,
                     u.email AS assigned_user_email,
+                    u.phone AS assigned_user_phone,
                     u.designation AS assigned_user_designation,
                     u.department AS assigned_user_department,
                     COALESCE(asset_stats.asset_count, 0)::int AS asset_count,
@@ -516,7 +517,7 @@ const getMasterData = async (req, res) => {
                   ORDER BY o.sort_order ASC, NULLIF(regexp_replace(d.desk_no, '[^0-9]', '', 'g'), '')::INT NULLS LAST, d.desk_no ASC`),
       pool.query(`SELECT * FROM asset_categories ORDER BY name ASC`),
       pool.query(`SELECT * FROM asset_vendors ORDER BY name ASC`),
-      pool.query(`SELECT id, full_name, email, role, designation, department FROM users ORDER BY full_name ASC`)
+      pool.query(`SELECT id, full_name, email, phone, role, designation, department FROM users ORDER BY full_name ASC`)
     ]);
 
     res.json({
@@ -842,12 +843,16 @@ const listAssets = async (req, res) => {
         d.public_id AS desk_public_id,
         d.desk_label,
         d.floor_label AS desk_floor_label,
+        d.official_email AS desk_official_email,
         d.assigned_user_id AS desk_occupant_id,
         du.full_name AS desk_occupant_name,
         du.designation AS desk_occupant_designation,
+        du.email AS desk_occupant_email,
+        du.phone AS desk_occupant_phone,
         au.full_name AS assigned_user_name,
         au.designation AS assigned_user_designation,
         au.email AS assigned_user_email,
+        au.phone AS assigned_user_phone,
         c.name AS category_name,
         v.name AS vendor_name,
         COALESCE(component_stats.component_count, 0)::int AS component_count,
@@ -1422,14 +1427,38 @@ const assignAssetsToDesk = async (req, res) => {
         || String(prod.category || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 3).toUpperCase()
         || 'GEN';
 
+      const warrantyMonths = Math.max(0, parseNum(prod.warranty_months, 0));
+      const warrantyStartBase = prod.purchase_date
+        ? new Date(prod.purchase_date)
+        : new Date();
+      let computedWarrantyStart = null;
+      let computedWarrantyEnd = null;
+      if (warrantyMonths > 0 && !Number.isNaN(warrantyStartBase.getTime())) {
+        const y0 = warrantyStartBase.getFullYear();
+        const m0 = String(warrantyStartBase.getMonth() + 1).padStart(2, '0');
+        const d0 = String(warrantyStartBase.getDate()).padStart(2, '0');
+        computedWarrantyStart = `${y0}-${m0}-${d0}`;
+        const endObj = new Date(
+          warrantyStartBase.getFullYear(),
+          warrantyStartBase.getMonth() + warrantyMonths,
+          warrantyStartBase.getDate()
+        );
+        const y1 = endObj.getFullYear();
+        const m1 = String(endObj.getMonth() + 1).padStart(2, '0');
+        const d1 = String(endObj.getDate()).padStart(2, '0');
+        computedWarrantyEnd = `${y1}-${m1}-${d1}`;
+      }
+
       for (let i = 0; i < entry.quantity; i += 1) {
         const suffix = `${Date.now().toString(36).toUpperCase()}${i + 1}`;
         const tag = `${prod.product_code || `ITP-${prod.id}`}-D${desk.desk_no}-${suffix}`.slice(0, 80);
         const insertedAsset = await client.query(
           `INSERT INTO assets (
             asset_tag, asset_name, category_id, vendor_id, office_id, desk_id, assigned_user_id,
-            brand, model, imei_number, purchase_date, purchase_price, status, condition, notes
-          ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'active','good',$13)
+            brand, model, imei_number, purchase_date, purchase_price,
+            warranty_start_date, warranty_end_date, warranty_provider,
+            status, condition, notes
+          ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,'active','good',$16)
           RETURNING id`,
           [
             tag,
@@ -1444,9 +1473,21 @@ const assignAssetsToDesk = async (req, res) => {
             prod.imei_number || null,
             prod.purchase_date || null,
             Number(prod.unit_price || 0),
+            computedWarrantyStart,
+            computedWarrantyEnd,
+            prod.vendor_name || null,
             prod.specifications || prod.notes || null,
           ]
         );
+        if (computedWarrantyEnd) {
+          await syncAssetWarranty(client, insertedAsset.rows[0].id, {
+            vendor_id: vendorId,
+            warranty_type: `${warrantyMonths} Months Warranty`,
+            warranty_start_date: computedWarrantyStart,
+            warranty_end_date: computedWarrantyEnd,
+            notes: `Auto-created from IT Asset ${prod.product_code || prod.id}`,
+          });
+        }
         // Per-category sequence: each tag (PC, FAN, MOB, ...) counts independently.
         // Advisory lock serializes concurrent assignments for the same tag.
         await client.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`sn-i-${categoryTag}`]);
@@ -2016,11 +2057,28 @@ const listWarranties = async (req, res) => {
       `SELECT
         w.*,
         a.asset_tag,
+        a.tracking_code,
+        a.public_id,
         a.asset_name,
+        a.brand,
+        a.model,
         a.serial_number,
+        a.imei_number,
+        a.purchase_date,
+        a.purchase_price,
+        a.status AS asset_status,
+        a.office_id,
+        a.desk_id,
+        c.name AS category_name,
         o.name AS office_name,
         d.desk_no,
-        v.name AS vendor_name,
+        d.desk_code,
+        du.full_name AS desk_occupant_name,
+        au.full_name AS assigned_user_name,
+        COALESCE(v.name, a.warranty_provider) AS vendor_name,
+        v.phone AS vendor_phone,
+        v.email AS vendor_email,
+        v.warranty_contact AS vendor_warranty_contact,
         CASE
           WHEN w.warranty_end_date IS NULL THEN 'unknown'
           WHEN w.warranty_end_date < CURRENT_DATE THEN 'expired'
@@ -2029,9 +2087,12 @@ const listWarranties = async (req, res) => {
         END AS computed_status
        FROM asset_warranties w
        JOIN assets a ON a.id = w.asset_id
+       LEFT JOIN asset_categories c ON c.id = a.category_id
        LEFT JOIN asset_offices o ON o.id = a.office_id
        LEFT JOIN asset_desks d ON d.id = a.desk_id
-       LEFT JOIN asset_vendors v ON v.id = w.vendor_id
+       LEFT JOIN users du ON du.id = d.assigned_user_id
+       LEFT JOIN users au ON au.id = a.assigned_user_id
+       LEFT JOIN asset_vendors v ON v.id = COALESCE(w.vendor_id, a.vendor_id)
        ORDER BY w.warranty_end_date NULLS LAST, w.id DESC`
     );
 
@@ -2050,7 +2111,27 @@ const createWarranty = async (req, res) => {
     const assetId = parseNum(req.body?.asset_id, 0);
     if (!assetId) return res.status(400).json({ message: 'asset_id is required' });
 
+    const vendorId = req.body?.vendor_id ? parseNum(req.body.vendor_id, null) : null;
+    const warrantyStartDate = parseDateOrNull(req.body?.warranty_start_date);
+    const warrantyEndDate = parseDateOrNull(req.body?.warranty_end_date);
+    let warrantyProvider = normalizeText(req.body?.warranty_provider) || null;
+    if (!warrantyProvider && vendorId) {
+      const vRow = await pool.query(`SELECT name FROM asset_vendors WHERE id = $1`, [vendorId]);
+      warrantyProvider = vRow.rows[0]?.name || null;
+    }
+
     await syncAssetWarranty(pool, assetId, req.body || {});
+    await pool.query(
+      `UPDATE assets
+       SET vendor_id = COALESCE($1, vendor_id),
+           warranty_start_date = $2,
+           warranty_end_date = $3,
+           warranty_provider = COALESCE($4, warranty_provider),
+           updated_at = NOW()
+       WHERE id = $5`,
+      [vendorId, warrantyStartDate, warrantyEndDate, warrantyProvider, assetId]
+    );
+
     const result = await pool.query(
       `SELECT * FROM asset_warranties WHERE asset_id = $1`,
       [assetId]
@@ -2125,7 +2206,15 @@ const createIssue = async (req, res) => {
     const newStatus = Boolean(req.body?.warranty_claimed) ? 'warranty_claim' : 'maintenance';
     await pool.query(`UPDATE assets SET status = $1, updated_at = NOW() WHERE id = $2`, [newStatus, assetId]);
     if (req.body?.warranty_claimed) {
-      await pool.query(`UPDATE asset_warranties SET claim_count = claim_count + 1, updated_at = NOW() WHERE asset_id = $1`, [assetId]);
+      await pool.query(
+        `INSERT INTO asset_warranties (asset_id, vendor_id, warranty_start_date, warranty_end_date, claim_count)
+         SELECT id, vendor_id, warranty_start_date, warranty_end_date, 1
+         FROM assets WHERE id = $1
+         ON CONFLICT (asset_id) DO UPDATE SET
+           claim_count = asset_warranties.claim_count + 1,
+           updated_at = NOW()`,
+        [assetId]
+      );
     }
 
     res.status(201).json(result.rows[0]);

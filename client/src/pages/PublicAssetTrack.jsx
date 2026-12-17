@@ -5,6 +5,7 @@ import ScanBarcodeModal from './asset-management/v2/modals/ScanBarcodeModal';
 import { trackAssetOrDeskByCode } from '@/services/assetService';
 import { currentUserFromStorage } from '@/utils/pageAccess';
 import { notify } from '@/utils/notify';
+import { printBarcodeCutSheet } from '@/utils/barcodePrintSheet';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -192,9 +193,113 @@ const PublicAssetTrack = () => {
     return null;
   })();
 
+  const printableBatchAssets = (() => {
+    if (data?.match_type === 'desk' && Array.isArray(data.assigned_assets)) {
+      return data.assigned_assets.map((item) => ({
+        code: item.tracking_code || item.asset_tag,
+        publicId: item.public_id,
+        title: item.asset_name,
+        category: item.category_name || 'Asset',
+        subtitle: [
+          data.desk?.desk_no ? `Desk ${data.desk.desk_no}` : null,
+          [item.brand, item.model].filter(Boolean).join(' ') || null,
+        ]
+          .filter(Boolean)
+          .join(' · '),
+      }));
+    }
+    if (data?.match_type === 'it_product' && Array.isArray(data.allocated_assets)) {
+      return data.allocated_assets.map((u) => ({
+        code: u.tracking_code || u.asset_tag,
+        publicId: u.public_id,
+        title: data.it_product?.name || 'IT Asset',
+        category: data.it_product?.category || 'IT Asset',
+        subtitle: u.desk_no ? `Desk ${u.desk_no}` : u.office_name || 'In Stock',
+      }));
+    }
+    return [];
+  })();
+
+  const handlePrintAllAssets = () => {
+    if (!printableBatchAssets.length) return;
+    const sheetTitle =
+      data?.match_type === 'desk'
+        ? `Desk ${data.desk?.desk_no || ''} — All Asset Barcodes`
+        : `${data?.it_product?.name || 'IT Product'} — Issued Unit Barcodes`;
+    printBarcodeCutSheet({
+      sheetTitle,
+      sheetSubtitle: '1-page cut-out sheet · Cut along dashed lines and affix each tag to its hardware item',
+      items: printableBatchAssets,
+    });
+  };
+
+  const handlePrintPrimaryTag = () => {
+    if (!data) return;
+    if (data.match_type === 'desk' && data.desk) {
+      printBarcodeCutSheet({
+        sheetTitle: `Desk ${data.desk.desk_no} Barcode Tag`,
+        sheetSubtitle: 'Cut along dashed border and affix to workstation desk',
+        defaultColumns: 2,
+        items: [
+          {
+            code: data.code,
+            publicId: data.desk.public_id,
+            title: `Desk ${data.desk.desk_no}`,
+            category: 'Desk Tag',
+            subtitle: custodian?.location || '',
+            contactInfo: custodian
+              ? {
+                  name: custodian.name,
+                  designation: custodian.designation,
+                  phone: custodian.phone,
+                  email: custodian.email,
+                }
+              : null,
+          },
+        ],
+      });
+      return;
+    }
+    if (data.match_type === 'asset' && data.asset) {
+      printBarcodeCutSheet({
+        sheetTitle: `${data.asset.asset_name} — Asset Tag`,
+        sheetSubtitle: 'Cut along dashed border and affix to hardware asset',
+        defaultColumns: 2,
+        items: [
+          {
+            code: data.code,
+            publicId: data.asset.public_id,
+            title: data.asset.asset_name,
+            category: data.asset.category_name || 'Asset',
+            subtitle: data.asset.desk_no ? `Desk ${data.asset.desk_no}` : 'In Stock',
+          },
+        ],
+      });
+      return;
+    }
+    if (data.match_type === 'it_product' && data.it_product) {
+      printBarcodeCutSheet({
+        sheetTitle: `${data.it_product.name} — SKU Tag`,
+        sheetSubtitle: 'Cut along dashed border',
+        defaultColumns: 2,
+        items: [
+          {
+            code: data.code,
+            publicId: data.it_product.public_id,
+            title: data.it_product.name,
+            category: data.it_product.category || 'IT Asset',
+            subtitle: [data.it_product.brand, data.it_product.model].filter(Boolean).join(' '),
+          },
+        ],
+      });
+    }
+  };
+
   const loginRedirectUrl = `/login?redirect=${encodeURIComponent(
     decodedToken ? `/asset-track/${encodeURIComponent(decodedToken)}` : '/asset-track'
   )}`;
+
+  const todayFormatted = formatDateOnly(new Date().toISOString());
 
   return (
     <div className="verify-print-page">
@@ -209,8 +314,8 @@ const PublicAssetTrack = () => {
         .verify-sheet {
           background: #ffffff;
           border: 1px solid #cbd5e1;
-          border-radius: 12px;
-          box-shadow: 0 6px 24px rgba(15, 23, 42, 0.06);
+          border-radius: 14px;
+          box-shadow: 0 8px 28px rgba(15, 23, 42, 0.06);
           padding: 1.5rem 1.75rem;
           color: #0f172a;
         }
@@ -221,27 +326,103 @@ const PublicAssetTrack = () => {
           padding: 0.6rem 0.85rem;
           margin-bottom: 1rem;
         }
+        .verify-header-band {
+          display: flex;
+          flex-wrap: wrap;
+          justify-content: space-between;
+          align-items: stretch;
+          gap: 1rem 1.25rem;
+          padding-bottom: 1.05rem;
+          border-bottom: 1.5px solid #e2e8f0;
+        }
+        .verify-header-left {
+          flex: 1;
+          min-width: 240px;
+          display: flex;
+          flex-direction: column;
+          justify-content: space-between;
+          gap: 0.55rem;
+        }
+        .verify-brand-kicker {
+          font-size: 0.67rem;
+          font-weight: 800;
+          letter-spacing: 0.09em;
+          text-transform: uppercase;
+          color: #2563eb;
+        }
+        .verify-main-title {
+          font-size: 1.45rem;
+          font-weight: 800;
+          letter-spacing: -0.02em;
+          color: #0f172a;
+          margin: 0.15rem 0 0.45rem;
+          line-height: 1.2;
+        }
+        .verify-pill-row {
+          display: flex;
+          align-items: center;
+          flex-wrap: wrap;
+          gap: 0.4rem;
+        }
+        .verify-code-chip {
+          font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+          font-size: 0.74rem;
+          font-weight: 700;
+          padding: 0.22rem 0.58rem;
+          border-radius: 999px;
+          background: #f8fafc;
+          color: #0f172a;
+          border: 1px solid #cbd5e1;
+        }
+        .verify-loc-chip {
+          font-size: 0.73rem;
+          font-weight: 600;
+          padding: 0.22rem 0.58rem;
+          border-radius: 999px;
+          background: #f1f5f9;
+          color: #475569;
+          border: 1px solid #e2e8f0;
+        }
+        .verify-header-meta-strip {
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          gap: 0.85rem;
+          padding-top: 0.45rem;
+          border-top: 1px dashed #e2e8f0;
+          font-size: 0.74rem;
+          color: #64748b;
+        }
+        .verify-header-meta-strip strong {
+          color: #1e293b;
+        }
+        .verify-header-right {
+          flex-shrink: 0;
+          display: flex;
+          align-items: center;
+        }
         .verify-identity-strip {
           display: flex;
           flex-wrap: wrap;
           align-items: center;
-          gap: 1.15rem;
-          padding: 1rem 1.15rem;
-          border: 1px solid #cbd5e1;
+          gap: 1.05rem;
+          padding: 0.9rem 1.1rem;
+          border: 1px solid #e2e8f0;
+          border-left: 3.5px solid #2563eb;
           border-radius: 10px;
           background: #f8fafc;
           margin-top: 1rem;
         }
         .verify-avatar-box {
-          width: 72px;
-          height: 72px;
+          width: 64px;
+          height: 64px;
           border-radius: 10px;
           overflow: hidden;
           border: 1px solid #cbd5e1;
           background: linear-gradient(135deg, #1e293b, #334155);
           color: #ffffff;
           font-weight: 800;
-          font-size: 1.25rem;
+          font-size: 1.15rem;
           display: flex;
           align-items: center;
           justify-content: center;
@@ -258,7 +439,7 @@ const PublicAssetTrack = () => {
           min-width: 240px;
           display: grid;
           grid-template-columns: repeat(2, minmax(0, 1fr));
-          gap: 0.7rem 1.4rem;
+          gap: 0.65rem 1.35rem;
         }
         @media (max-width: 575.98px) {
           .verify-meta-grid {
@@ -266,7 +447,7 @@ const PublicAssetTrack = () => {
           }
         }
         .verify-field-label {
-          font-size: 0.65rem;
+          font-size: 0.64rem;
           font-weight: 700;
           text-transform: uppercase;
           letter-spacing: 0.06em;
@@ -280,12 +461,59 @@ const PublicAssetTrack = () => {
           overflow: hidden;
           text-overflow: ellipsis;
         }
+        .verify-id-pill {
+          display: inline-block;
+          margin-top: 3px;
+          padding: 1px 6px;
+          border-radius: 4px;
+          background: #e2e8f0;
+          color: #1e293b;
+          font-size: 0.7rem;
+          font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+          font-weight: 700;
+        }
+        .verify-section-head {
+          display: flex;
+          flex-wrap: wrap;
+          justify-content: space-between;
+          align-items: center;
+          gap: 0.5rem;
+          margin-top: 1.15rem;
+          margin-bottom: 0.5rem;
+        }
+        .verify-section-title {
+          display: inline-flex;
+          align-items: center;
+          gap: 0.45rem;
+          font-size: 0.72rem;
+          font-weight: 800;
+          text-transform: uppercase;
+          letter-spacing: 0.06em;
+          color: #334155;
+        }
+        .verify-count-pill {
+          font-size: 0.68rem;
+          font-weight: 700;
+          padding: 0.1rem 0.48rem;
+          border-radius: 999px;
+          background: #e2e8f0;
+          color: #0f172a;
+        }
+        .verify-empty-assets {
+          border: 1px dashed #cbd5e1;
+          border-radius: 9px;
+          background: #f8fafc;
+          padding: 1.15rem 1rem;
+          text-align: center;
+          color: #64748b;
+          font-size: 0.82rem;
+        }
         .verify-note-box {
-          margin-top: 1rem;
-          padding: 0.75rem 1rem;
-          border: 1px solid #e2e8f0;
+          margin-top: 1.1rem;
+          padding: 0.8rem 1rem;
+          border: 1px solid #fecaca;
           border-left: 3.5px solid #dc2626;
-          border-radius: 8px;
+          border-radius: 9px;
           background: #fffafa;
           font-family: 'Hind Siliguri', 'Noto Sans Bengali', 'SolaimanLipi', system-ui, sans-serif;
         }
@@ -308,39 +536,41 @@ const PublicAssetTrack = () => {
         .verify-table {
           width: 100%;
           border-collapse: collapse;
-          margin-top: 0.5rem;
-          font-size: 0.84rem;
+          font-size: 0.82rem;
         }
         .verify-table th {
           background: #f1f5f9;
           color: #475569;
-          font-size: 0.68rem;
+          font-size: 0.67rem;
           font-weight: 700;
           text-transform: uppercase;
           letter-spacing: 0.05em;
-          padding: 0.55rem 0.7rem;
+          padding: 0.52rem 0.65rem;
           border: 1px solid #cbd5e1;
           text-align: left;
           white-space: nowrap;
         }
         .verify-table td {
-          padding: 0.55rem 0.7rem;
+          padding: 0.52rem 0.65rem;
           border: 1px solid #cbd5e1;
           vertical-align: middle;
+        }
+        .verify-table tbody tr:nth-child(even) {
+          background: #f8fafc;
         }
         .verify-sign-row {
           display: flex;
           justify-content: space-between;
           align-items: flex-end;
           gap: 2rem;
-          margin-top: 1.75rem;
-          padding-top: 1rem;
+          margin-top: 1.65rem;
+          padding-top: 0.95rem;
           border-top: 1px dashed #cbd5e1;
-          font-size: 0.76rem;
+          font-size: 0.75rem;
           color: #64748b;
         }
         .verify-sign-line {
-          width: 190px;
+          width: 185px;
           border-top: 1px solid #94a3b8;
           padding-top: 0.3rem;
           text-align: center;
@@ -360,10 +590,10 @@ const PublicAssetTrack = () => {
         }
       `}</style>
 
-      <div className="container" style={{ maxWidth: '860px' }}>
+      <div className="container" style={{ maxWidth: '880px' }}>
         {/* Minimal Screen-Only Toolbar (Hidden on Print) */}
         <div className="verify-toolbar print-hide d-flex flex-wrap justify-content-between align-items-center gap-2">
-          <form onSubmit={handleSubmit} className="d-flex align-items-center gap-2 flex-grow-1" style={{ maxWidth: 460 }}>
+          <form onSubmit={handleSubmit} className="d-flex align-items-center gap-2 flex-grow-1" style={{ maxWidth: 390 }}>
             <div className="input-group input-group-sm">
               <span className="input-group-text bg-light">
                 <i className="fa-solid fa-barcode text-primary" />
@@ -388,9 +618,29 @@ const PublicAssetTrack = () => {
             </button>
           </form>
 
-          <div className="d-flex align-items-center gap-2">
+          <div className="d-flex align-items-center flex-wrap gap-2">
+            {data && printableBatchAssets.length > 0 && (
+              <button
+                type="button"
+                className="btn btn-primary btn-sm text-nowrap"
+                onClick={handlePrintAllAssets}
+                title="Open 1-page cut-out sheet with all assigned asset barcodes"
+              >
+                <i className="fa-solid fa-table-cells me-1" />
+                Print All Assets ({printableBatchAssets.length})
+              </button>
+            )}
             {data && (
               <>
+                <button
+                  type="button"
+                  className="btn btn-outline-primary btn-sm text-nowrap"
+                  onClick={handlePrintPrimaryTag}
+                  title="Print standalone cut-out sticker"
+                >
+                  <i className="fa-solid fa-tag me-1" />
+                  {data.match_type === 'desk' ? 'Print Desk Tag' : 'Print Tag'}
+                </button>
                 <button type="button" className="btn btn-outline-secondary btn-sm text-nowrap" onClick={handleCopyShareUrl}>
                   <i className="fa-solid fa-link me-1" /> Copy Link
                 </button>
@@ -456,68 +706,106 @@ const PublicAssetTrack = () => {
           </div>
         )}
 
-        {/* MINIMALIST PRINTABLE VERIFICATION FORM */}
+        {/* ORGANIZED PRINTABLE VERIFICATION FORM */}
         {!loading && !error && data && (
           <div className="verify-sheet">
-            {/* Top Sheet Header + Dual Barcode/QR */}
-            <div className="d-flex flex-wrap justify-content-between align-items-center gap-3 pb-3 border-bottom">
-              <div>
-                <div className="text-uppercase fw-bold" style={{ fontSize: '0.68rem', letterSpacing: '0.08em', color: '#2563eb' }}>
-                  SpeedNet Khulna · Official Asset Verification Form
-                </div>
-                <h2 className="h4 fw-bold mb-1 mt-1" style={{ color: '#0f172a' }}>
-                  {data.match_type === 'desk'
-                    ? `Desk ${data.desk?.desk_no || ''} Asset Form`
-                    : data.match_type === 'asset'
-                      ? data.asset?.asset_name
-                      : data.it_product?.name}
-                </h2>
-                <div className="d-flex align-items-center gap-2 flex-wrap">
-                  <span className="badge bg-light text-dark border" style={{ fontFamily: 'monospace' }}>
-                    {data.code}
-                  </span>
-                  <span
-                    className={`badge ${
-                      data.match_type === 'desk'
-                        ? data.desk?.assigned_user_name
-                          ? 'bg-success-subtle text-success'
-                          : 'bg-secondary-subtle text-secondary'
-                        : data.availability === 'in_stock'
-                          ? 'bg-success-subtle text-success'
-                          : 'bg-primary-subtle text-primary'
-                    }`}
-                  >
+            {/* Top Sheet Header Band + Structured Tag Card */}
+            <div className="verify-header-band">
+              <div className="verify-header-left">
+                <div>
+                  <div className="verify-brand-kicker">
+                    SpeedNet Khulna · Official Asset Verification Form
+                  </div>
+                  <h2 className="verify-main-title">
                     {data.match_type === 'desk'
-                      ? data.desk?.assigned_user_name
-                        ? 'Assigned Desk'
-                        : 'Open Desk'
-                      : data.match_type === 'it_product'
-                        ? `${data.it_product?.quantity ?? 0} ${data.it_product?.unit || 'pcs'} In Stock`
-                        : data.availability === 'in_stock'
-                          ? 'In Stock'
-                          : 'Booked / Assigned'}
+                      ? `Desk ${data.desk?.desk_no || ''} Asset Form`
+                      : data.match_type === 'asset'
+                        ? data.asset?.asset_name
+                        : data.it_product?.name}
+                  </h2>
+                  <div className="verify-pill-row">
+                    <span className="verify-code-chip">{data.code}</span>
+                    <span
+                      className={`badge ${
+                        data.match_type === 'desk'
+                          ? data.desk?.assigned_user_name
+                            ? 'bg-success-subtle text-success'
+                            : 'bg-secondary-subtle text-secondary'
+                          : data.availability === 'in_stock'
+                            ? 'bg-success-subtle text-success'
+                            : 'bg-primary-subtle text-primary'
+                      }`}
+                    >
+                      {data.match_type === 'desk'
+                        ? data.desk?.assigned_user_name
+                          ? 'Assigned Desk'
+                          : 'Open Desk'
+                        : data.match_type === 'it_product'
+                          ? `${data.it_product?.quantity ?? 0} ${data.it_product?.unit || 'pcs'} In Stock`
+                          : data.availability === 'in_stock'
+                            ? 'In Stock'
+                            : 'Booked / Assigned'}
+                    </span>
+                    {custodian?.location && (
+                      <span className="verify-loc-chip">
+                        <i className="fa-solid fa-location-dot me-1 text-primary" aria-hidden="true" />
+                        {custodian.location}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="verify-header-meta-strip">
+                  <span>
+                    <i className="fa-regular fa-calendar me-1" aria-hidden="true" />
+                    Verified: <strong>{todayFormatted}</strong>
                   </span>
+                  {data.match_type === 'desk' && (
+                    <span>
+                      <i className="fa-solid fa-laptop me-1" aria-hidden="true" />
+                      Assigned Hardware: <strong>{data.assigned_assets?.length || 0} item(s)</strong>
+                    </span>
+                  )}
+                  {data.match_type === 'asset' && data.asset?.category_name && (
+                    <span>
+                      <i className="fa-solid fa-tag me-1" aria-hidden="true" />
+                      Category: <strong>{data.asset.category_name}</strong>
+                    </span>
+                  )}
                 </div>
               </div>
 
-              <BarcodeBadge
-                code={data.code}
-                publicId={
-                  data.desk?.public_id || data.asset?.public_id || data.it_product?.public_id
-                }
-                title={
-                  data.match_type === 'desk'
-                    ? `Desk ${data.desk?.desk_no}`
-                    : data.asset?.asset_name || data.it_product?.name
-                }
-                variant="card"
-                showQr
-                showActions={false}
-                height={32}
-              />
+              <div className="verify-header-right">
+                <BarcodeBadge
+                  code={data.code}
+                  publicId={
+                    data.desk?.public_id || data.asset?.public_id || data.it_product?.public_id
+                  }
+                  title={
+                    data.match_type === 'desk'
+                      ? `Desk ${data.desk?.desk_no}`
+                      : data.asset?.asset_name || data.it_product?.name
+                  }
+                  contactInfo={
+                    data.match_type === 'desk' && custodian
+                      ? {
+                          name: custodian.name,
+                          designation: custodian.designation,
+                          phone: custodian.phone,
+                          email: custodian.email,
+                        }
+                      : null
+                  }
+                  showContactInBox={Boolean(data.match_type === 'desk' && custodian)}
+                  variant="card"
+                  showQr
+                  showActions={false}
+                  height={32}
+                />
+              </div>
             </div>
 
-            {/* Minimalist User Identity & Office Contact Strip */}
+            {/* Organized Custodian Identity Strip */}
             {custodian && (
               <div className="verify-identity-strip">
                 <div className="verify-avatar-box">
@@ -537,13 +825,13 @@ const PublicAssetTrack = () => {
                     <div className="verify-field-label">Assigned User</div>
                     <div className="verify-field-val" title={custodian.name}>{custodian.name}</div>
                     {custodian.designation && (
-                      <div style={{ fontSize: '0.74rem', color: '#64748b' }}>
+                      <div style={{ fontSize: '0.74rem', color: '#475569' }}>
                         {custodian.designation}
                       </div>
                     )}
                     {custodian.employeeId && (
-                      <div style={{ fontSize: '0.73rem', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontWeight: 700, color: '#334155', marginTop: '2px' }}>
-                        ID: {custodian.employeeId}
+                      <div>
+                        <span className="verify-id-pill">ID: {custodian.employeeId}</span>
                       </div>
                     )}
                   </div>
@@ -566,140 +854,160 @@ const PublicAssetTrack = () => {
               </div>
             )}
 
-            {/* Minimalist Asset Details Table */}
-            <div className="mt-3">
-              <div className="d-flex justify-content-between align-items-center mb-1">
-                <div className="verify-field-label">
+            {/* Assigned Asset Details Table */}
+            <div className="verify-section-head">
+              <div className="verify-section-title">
+                <i className="fa-solid fa-boxes-stacked text-primary" aria-hidden="true" />
+                <span>
                   {data.match_type === 'desk'
-                    ? `Assigned Asset Details (${data.assigned_assets?.length || 0})`
+                    ? 'Assigned Asset Details'
                     : data.match_type === 'asset'
                       ? 'Asset Details'
-                      : `Issued Units (${data.allocated_assets?.length || 0})`}
-                </div>
+                      : 'Issued Units'}
+                </span>
+                {data.match_type !== 'asset' && (
+                  <span className="verify-count-pill">
+                    {data.match_type === 'desk'
+                      ? data.assigned_assets?.length || 0
+                      : data.allocated_assets?.length || 0}
+                  </span>
+                )}
               </div>
 
-              {data.match_type === 'desk' && (
-                data.assigned_assets?.length ? (
-                  <div className="table-responsive">
-                    <table className="verify-table">
-                      <thead>
-                        <tr>
-                          <th>#</th>
-                          <th>Code</th>
-                          <th>Asset / Product</th>
-                          <th>Category</th>
-                          <th>Specs / Identifier</th>
-                          <th>Status</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {data.assigned_assets.map((item, idx) => {
-                          const specLine = [
-                            [item.brand, item.model].filter(Boolean).join(' '),
-                            item.serial_number ? `S/N: ${item.serial_number}` : null,
-                            item.imei_number ? `IMEI: ${item.imei_number}` : null,
-                            summarizeComponents(item.components),
-                          ]
-                            .filter(Boolean)
-                            .join(' · ');
-                          return (
-                            <tr key={item.public_id || item.tracking_code || idx}>
-                              <td>{idx + 1}</td>
-                              <td style={{ fontFamily: 'monospace', fontWeight: 700, whiteSpace: 'nowrap' }}>
-                                {item.tracking_code || item.asset_tag}
-                              </td>
-                              <td className="fw-semibold" style={{ minWidth: '175px' }}>{item.asset_name}</td>
-                              <td style={{ whiteSpace: 'nowrap' }}>{item.category_name || '—'}</td>
-                              <td style={{ fontSize: '0.76rem', color: '#475569' }}>{specLine || '—'}</td>
-                              <td style={{ textTransform: 'capitalize', whiteSpace: 'nowrap' }}>
-                                {item.condition || item.status || 'Active'}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                ) : (
-                  <div className="text-muted small border rounded p-3">
-                    No hardware assets assigned to this desk yet.
-                  </div>
-                )
+              {printableBatchAssets.length > 0 && (
+                <button
+                  type="button"
+                  className="btn btn-outline-primary btn-sm print-hide"
+                  onClick={handlePrintAllAssets}
+                >
+                  <i className="fa-solid fa-barcode me-1" />
+                  Print All Asset Barcodes (1-Page Cut Sheet)
+                </button>
               )}
+            </div>
 
-              {data.match_type === 'asset' && data.asset && (
+            {data.match_type === 'desk' && (
+              data.assigned_assets?.length ? (
                 <div className="table-responsive">
                   <table className="verify-table">
                     <thead>
                       <tr>
-                        <th>Code / Tag</th>
+                        <th>#</th>
+                        <th>Code</th>
                         <th>Asset / Product</th>
                         <th>Category</th>
-                        <th>Brand &amp; Model</th>
-                        <th>Specs / S/N / IMEI</th>
-                        <th>Warranty</th>
+                        <th>Specs / Identifier</th>
+                        <th>Status</th>
                       </tr>
                     </thead>
                     <tbody>
-                      <tr>
-                        <td style={{ fontFamily: 'monospace', fontWeight: 700, whiteSpace: 'nowrap' }}>
-                          {data.asset.tracking_code || data.asset.asset_tag}
-                        </td>
-                        <td className="fw-semibold">{data.asset.asset_name}</td>
-                        <td>{data.asset.category_name || '—'}</td>
-                        <td>{[data.asset.brand, data.asset.model].filter(Boolean).join(' · ') || '—'}</td>
-                        <td style={{ fontSize: '0.76rem', color: '#475569' }}>
-                          {[
-                            data.asset.serial_number ? `S/N: ${data.asset.serial_number}` : null,
-                            data.asset.imei_number ? `IMEI: ${data.asset.imei_number}` : null,
-                            summarizeComponents(data.asset.components),
-                          ]
-                            .filter(Boolean)
-                            .join(' · ') || '—'}
-                        </td>
-                        <td style={{ whiteSpace: 'nowrap' }}>{formatDateOnly(data.asset.warranty_end_date)}</td>
-                      </tr>
+                      {data.assigned_assets.map((item, idx) => {
+                        const specLine = [
+                          [item.brand, item.model].filter(Boolean).join(' '),
+                          item.serial_number ? `S/N: ${item.serial_number}` : null,
+                          item.imei_number ? `IMEI: ${item.imei_number}` : null,
+                          summarizeComponents(item.components),
+                        ]
+                          .filter(Boolean)
+                          .join(' · ');
+                        return (
+                          <tr key={item.public_id || item.tracking_code || idx}>
+                            <td>{idx + 1}</td>
+                            <td style={{ fontFamily: 'monospace', fontWeight: 700, whiteSpace: 'nowrap' }}>
+                              {item.tracking_code || item.asset_tag}
+                            </td>
+                            <td className="fw-semibold" style={{ minWidth: '175px' }}>{item.asset_name}</td>
+                            <td style={{ whiteSpace: 'nowrap' }}>{item.category_name || '—'}</td>
+                            <td style={{ fontSize: '0.76rem', color: '#475569' }}>{specLine || '—'}</td>
+                            <td style={{ textTransform: 'capitalize', whiteSpace: 'nowrap' }}>
+                              {item.condition || item.status || 'Active'}
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
-              )}
+              ) : (
+                <div className="verify-empty-assets">
+                  <i className="fa-solid fa-box-open me-2 text-secondary" aria-hidden="true" />
+                  No hardware assets assigned to this desk yet.
+                </div>
+              )
+            )}
 
-              {data.match_type === 'it_product' && data.it_product && (
-                <>
-                  <div className="border rounded p-2 mb-2 bg-light small">
-                    <strong>SKU:</strong> {data.it_product.product_code} ·{' '}
-                    <strong>Category:</strong> {data.it_product.category} ·{' '}
-                    <strong>Model:</strong> {[data.it_product.brand, data.it_product.model].filter(Boolean).join(' ') || '—'}
-                    {data.it_product.imei_number ? ` · IMEI: ${data.it_product.imei_number}` : ''}
-                    {summarizePcSpecs(data.it_product.pc_specs) ? ` · ${summarizePcSpecs(data.it_product.pc_specs)}` : ''}
-                  </div>
-                  {data.allocated_assets?.length > 0 && (
-                    <table className="verify-table">
-                      <thead>
-                        <tr>
-                          <th>#</th>
-                          <th>Product Code</th>
-                          <th>Desk Number</th>
-                          <th>Assigned Employee</th>
-                          <th>Status</th>
+            {data.match_type === 'asset' && data.asset && (
+              <div className="table-responsive">
+                <table className="verify-table">
+                  <thead>
+                    <tr>
+                      <th>Code / Tag</th>
+                      <th>Asset / Product</th>
+                      <th>Category</th>
+                      <th>Brand &amp; Model</th>
+                      <th>Specs / S/N / IMEI</th>
+                      <th>Warranty</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td style={{ fontFamily: 'monospace', fontWeight: 700, whiteSpace: 'nowrap' }}>
+                        {data.asset.tracking_code || data.asset.asset_tag}
+                      </td>
+                      <td className="fw-semibold">{data.asset.asset_name}</td>
+                      <td>{data.asset.category_name || '—'}</td>
+                      <td>{[data.asset.brand, data.asset.model].filter(Boolean).join(' · ') || '—'}</td>
+                      <td style={{ fontSize: '0.76rem', color: '#475569' }}>
+                        {[
+                          data.asset.serial_number ? `S/N: ${data.asset.serial_number}` : null,
+                          data.asset.imei_number ? `IMEI: ${data.asset.imei_number}` : null,
+                          summarizeComponents(data.asset.components),
+                        ]
+                          .filter(Boolean)
+                          .join(' · ') || '—'}
+                      </td>
+                      <td style={{ whiteSpace: 'nowrap' }}>{formatDateOnly(data.asset.warranty_end_date)}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {data.match_type === 'it_product' && data.it_product && (
+              <>
+                <div className="border rounded p-2 mb-2 bg-light small">
+                  <strong>SKU:</strong> {data.it_product.product_code} ·{' '}
+                  <strong>Category:</strong> {data.it_product.category} ·{' '}
+                  <strong>Model:</strong> {[data.it_product.brand, data.it_product.model].filter(Boolean).join(' ') || '—'}
+                  {data.it_product.imei_number ? ` · IMEI: ${data.it_product.imei_number}` : ''}
+                  {summarizePcSpecs(data.it_product.pc_specs) ? ` · ${summarizePcSpecs(data.it_product.pc_specs)}` : ''}
+                </div>
+                {data.allocated_assets?.length > 0 && (
+                  <table className="verify-table">
+                    <thead>
+                      <tr>
+                        <th>#</th>
+                        <th>Product Code</th>
+                        <th>Desk Number</th>
+                        <th>Assigned Employee</th>
+                        <th>Status</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {data.allocated_assets.map((u, idx) => (
+                        <tr key={u.public_id || u.tracking_code || idx}>
+                          <td>{idx + 1}</td>
+                          <td style={{ fontFamily: 'monospace', fontWeight: 700 }}>{u.tracking_code || u.asset_tag}</td>
+                          <td>{u.desk_no ? `Desk ${u.desk_no}` : u.office_name || '—'}</td>
+                          <td>{u.employee_name || 'Open Desk'}</td>
+                          <td>{u.status}</td>
                         </tr>
-                      </thead>
-                      <tbody>
-                        {data.allocated_assets.map((u, idx) => (
-                          <tr key={u.public_id || u.tracking_code || idx}>
-                            <td>{idx + 1}</td>
-                            <td style={{ fontFamily: 'monospace', fontWeight: 700 }}>{u.tracking_code || u.asset_tag}</td>
-                            <td>{u.desk_no ? `Desk ${u.desk_no}` : u.office_name || '—'}</td>
-                            <td>{u.employee_name || 'Open Desk'}</td>
-                            <td>{u.status}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  )}
-                </>
-              )}
-            </div>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </>
+            )}
 
             {/* Formal Bengali Additional Note (Mandatory Instructions) */}
             <div className="verify-note-box">
@@ -723,7 +1031,7 @@ const PublicAssetTrack = () => {
             {/* Minimalist Verification & Signature Footer */}
             <div className="verify-sign-row">
               <div>
-                <div>Verified Date: <strong>{formatDateOnly(new Date().toISOString())}</strong></div>
+                <div>Verified Date: <strong>{todayFormatted}</strong></div>
                 <div style={{ fontSize: '0.7rem' }}>
                   Scan Barcode or QR code above for live assignment &amp; product history online.
                 </div>
